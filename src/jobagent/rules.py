@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from jobagent.models import DropReason, Posting
 
-RULES_VERSION = 6  # bump when a rule change could undrop or drop stored rows
+RULES_VERSION = 7  # bump when a rule change could undrop or drop stored rows
 # v5 (27 Nov 2026, owner): a WhatsApp contact no longer drops a job.
 
 INDIA_MARKERS = (
@@ -26,7 +26,7 @@ FOREIGN_MARKERS = (
     "emea", "latam", "brazil", "mexico", "japan", "tokyo", "china", "philippines",
     "new york", "san francisco", "california", "texas", "seattle", "toronto", "poland", "israel",
 )  # fmt: skip
-# Read only with `discovery.region_words` on (stage 4, owner approval pending): more
+# Read only with `discovery.region_words` on (stage 4, on since 30 Nov 2026): more
 # countries and cities seen in found jobs (Coupang's Seoul and Taipei passed as India).
 MORE_REGIONS = (
     "americas", "north america", "south america", "latin america", "eu", "european union",

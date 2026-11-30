@@ -179,3 +179,11 @@ def test_discovery_eval_scores_both_sides(tmp_path: Path) -> None:
     every = got["all three"]
     assert every["total"]["off_kept"] == 0 and every["total"]["on_dropped"] == 0
     assert [d["title"] for d in every["unlabelled_drops"]] == ["Java Developer"]
+
+
+def test_config_has_the_stage4_filters_on() -> None:
+    # Owner switched all three on, 30 Nov 2026 (rules v7).
+    from jobagent.config import load_settings
+
+    d = load_settings().discovery
+    assert d.title_filter and d.region_words and d.social_location

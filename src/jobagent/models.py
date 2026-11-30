@@ -16,7 +16,7 @@ DropReason = Literal[
     "spam",
     "unpaid",
     "no_track",
-    "off_target_title",  # stage 4, only with discovery.title_filter on
+    "off_target_title",  # stage 4, discovery.title_filter (on since 30 Nov 2026)
 ]
 JobStatus = Literal[
     "found",
