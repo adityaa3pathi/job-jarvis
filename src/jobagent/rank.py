@@ -52,8 +52,10 @@ FS_TERMS = (
 JUDGE_SYSTEM = (
     "Score how well one job posting fits the candidate, 1 (poor) to 5 (strong), from stack "
     'overlap and seniority. Reply {"score": int, "reasons": [str], "track": "ai"|"full_stack"}. '
-    "Use only the candidate facts given."
-)
+    "Use only the candidate facts given. Seniority: only the posting's minimum years counts. "
+    "A minimum of 3 years or less fits, whatever the upper end (2-6, 3-8); 4 or more does not. "
+    "Never mark a job down for a Senior, Staff or Lead title alone."
+)  # owner's rule, 30 Nov 2026
 
 
 class Judgement(BaseModel):
@@ -212,7 +214,7 @@ _PHRASES = tuple(t for t in STACK_TERMS if " " in t)
 _TOKEN = re.compile(r"[a-z0-9.+#][a-z0-9.+#-]*")
 FEATURES = ("role", "source", "company", "work_mode")
 JUDGE_STEP = "rank_judge"
-JUDGE_VERSION = "1"
+JUDGE_VERSION = "2"  # 2: owner's years rule, skills from the whole profile
 PROFILE_CHARS = 3000  # profile text the embedder and the judge see
 EMBED_CHUNK = 500
 
@@ -250,6 +252,13 @@ def stack_terms(text: str) -> set[str]:
     tokens = {t.strip(".-") for t in _TOKEN.findall(lowered)}
     found = (tokens | {f".{t}" for t in tokens if t == "net"}) & STACK_TERMS
     return found | {p for p in _PHRASES if p in lowered}
+
+
+def judge_profile(profile: str) -> str:
+    """What the judge sees of the candidate: the profile's head, plus every stack term
+    named anywhere in it (Python and LangGraph first appear past 6,000 chars)."""
+    skills = ", ".join(sorted(stack_terms(profile)))
+    return f"{profile[:PROFILE_CHARS]}\n\nSkills named anywhere in the profile: {skills}"
 
 
 OFF_TARGET_CEILING = 2  # a posting asking owner_years + 2 (4) or more years scores at most 40
@@ -491,7 +500,7 @@ def judge_top(
     left = top_n - db.judged_on(day)
     if not profile or left <= 0:
         return out
-    me = data_block("candidate", profile[:PROFILE_CHARS])
+    me = data_block("candidate", judge_profile(profile))
     for job in db.judge_candidates(left, profile):
         clean, _ = clean_posting_text(f"{job['title']}\n{job['head']}")
         key = cache_key(JUDGE_STEP, JUDGE_VERSION, model_id(llm),
