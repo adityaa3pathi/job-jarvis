@@ -210,15 +210,50 @@ def test_years_from_words_and_years_with(text: str, want: tuple[int, int | None]
     assert parse_years(text, need_experience=True) == want
 
 
-def test_hard_rules_still_read_years_the_old_way() -> None:
-    # Owner approval pending: "seven years" is parsed for ranking but doesn't drop the job yet.
-    p = posting(description="Seven years of experience with distributed systems.")
-    assert check_hard_rules(p) is None
-    assert parse_years(p.description, need_experience=True) == (7, None)
+def test_hard_rules_read_years_the_wide_way() -> None:
+    # Owner, 30 Nov 2026: number words and "N+ years with X" drop a job too.
+    assert check_hard_rules(
+        posting(experience_text="", description="Seven years of experience with Go.")
+    ) == ("too_senior")
+    assert (
+        check_hard_rules(posting(experience_text="", description="Need 6+ years with Python."))
+        == "too_senior"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("3.5-5 years of experience", (3, 5)),
+        ("Experience: 2.5+ years", (2, None)),
+        ("4.5 years experience", (4, None)),
+        ("Version 2.0. Need 5 years experience", (5, None)),
+    ],
+)
+def test_years_with_a_decimal(text: str, want: tuple[int, int | None]) -> None:
+    # "3.5" used to split the sentence at its point and read "5-5 years".
+    assert parse_years(text) == want
+
+
+@pytest.mark.parametrize(
+    ("years", "dropped"),
+    [("3-6 years", False), ("2-6 yrs", False), ("3.5-5 years", False), ("4-6 years", True),
+     ("4+ years", True)],
+)  # fmt: skip
+def test_owner_years_rule_drops_at_four(years: str, dropped: bool) -> None:
+    # Owner's rule: only the minimum counts; 3 or less is fine, 4 or more is off-target.
+    reason = check_hard_rules(posting(experience_text=years), max_years_asked=4)
+    assert (reason == "too_senior") is dropped
+
+
+def test_config_drops_at_four() -> None:
+    from jobagent.config import load_settings
+
+    assert load_settings().max_years_asked == 4
 
 
 def test_rules_version() -> None:
-    assert RULES_VERSION == 5
+    assert RULES_VERSION == 6
 
 
 def test_normalisers() -> None:

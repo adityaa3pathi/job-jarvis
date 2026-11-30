@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from jobagent.models import DropReason, Posting
 
-RULES_VERSION = 5  # bump when a rule change could undrop or drop stored rows
+RULES_VERSION = 6  # bump when a rule change could undrop or drop stored rows
 # v5 (27 Nov 2026, owner): a WhatsApp contact no longer drops a job.
 
 INDIA_MARKERS = (
@@ -71,9 +71,13 @@ UNPAID_PATTERNS = (
     r"(?<!leave )without (?:any )?(?:pay|stipend)",
     r"\bvolunteer (?:role|position|basis|opportunity|job)\b",
 )
+# A decimal ("3.5-5 years") counts as its whole years, rounded down.
 _YEARS = re.compile(
-    r"(\d{1,2})\s*(?:\+|[-–—]\s*(\d{1,2})|to\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?)\b", re.I
+    r"(?<![\d.])(\d{1,2})(?:\.\d+)?\s*(?:\+|[-–—]\s*(\d{1,2})(?:\.\d+)?|to\s*(\d{1,2})(?:\.\d+)?)?"
+    r"\s*\+?\s*(?:years?|yrs?)\b",
+    re.I,
 )
+_SENTENCE_END = re.compile(r"(?<!\d)\.|\.(?!\d)|[;\n]")  # not the point in "3.5"
 _EXPERIENCE = re.compile(r"experience|\bexp\b", re.IGNORECASE)
 # "5+ years with Python", "at least 3 years in backend": a requirement even without the
 # word "experience" nearby.
@@ -93,9 +97,9 @@ _NUMBER_WORD = re.compile(
     r"\b(" + "|".join(_NUMBER_WORDS) + r")\b(?:\s*\(\d{1,2}\))?(?:-plus|\s+plus)?(?=[\s+-])", re.I
 )
 _DECADE = re.compile(r"\b(?:a|one) decade\b", re.IGNORECASE)
-# The hard rules still read years the old way (digits next to "experience") until the
-# owner approves dropping on the wider parse; ranking and filters use the wider one.
-HARD_RULES_READ_WORDS = False
+# Owner, 30 Nov 2026: the hard rules read years the wide way too (number words,
+# "N+ years with X"), and config.yaml drops at a minimum of 4+.
+HARD_RULES_READ_WORDS = True
 _COMPANY_HISTORY = re.compile(
     r"\b(?:we have|we've|our (?:company|firm|founders?)|serving|in business|founded|since"
     r"|track record|legacy)\b",
@@ -167,7 +171,7 @@ def parse_years(
     with X" or "at least 3 years in Y" as asked even without the word "experience".
     """
     found = []
-    for sentence in re.split(r"[.;\n]", text):
+    for sentence in _SENTENCE_END.split(text):
         if _COMPANY_HISTORY.search(sentence):
             continue
         if words:

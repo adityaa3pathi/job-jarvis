@@ -431,5 +431,27 @@ def test_the_planned_embedding_text_skips_the_company_blurb() -> None:
     assert planned.startswith("AI Engineer\nAI Engineer\nRequirements") and "Acme" not in planned
 
 
-def test_score_found_defaults_to_the_stored_vector_text(settings: Settings) -> None:
-    assert settings.ranking.embed_text == "head"  # switching re-keys every vector
+def test_config_runs_the_planned_re_embed(settings: Settings) -> None:
+    # Stage 3 re-embed (owner, 30 Nov 2026). The code default stays "head" for
+    # configs that don't opt in; switching re-keys every vector.
+    from jobagent.config import RankingSettings
+
+    assert RankingSettings().embed_text == "head"
+    assert settings.ranking.embed_text == "title_requirements"
+
+
+def test_judge_sees_skills_from_the_whole_profile() -> None:
+    from jobagent.rank import PROFILE_CHARS, judge_profile
+
+    profile = "Summary line.\n" + "x " * PROFILE_CHARS + "\nBuilt agents with LangGraph and Python."
+    seen = judge_profile(profile)
+    assert "langgraph" not in profile[:PROFILE_CHARS].lower()
+    assert "Skills named anywhere in the profile:" in seen
+    assert "langgraph" in seen and "python" in seen
+
+
+def test_judge_prompt_has_the_owner_years_rule() -> None:
+    from jobagent.rank import JUDGE_SYSTEM
+
+    assert "minimum years" in JUDGE_SYSTEM and "3 years or less" in JUDGE_SYSTEM
+    assert "Senior, Staff or Lead title alone" in JUDGE_SYSTEM

@@ -5,7 +5,7 @@ min_pause_s: 20
 retention_days: 90
 years_rounding: down
 fit_bar: 4
-max_years_asked: 6
+max_years_asked: 4  # owner, 30 Nov 2026: a minimum of 4+ years is off-target (no upper cap)
 freetext_questions: pause_all
 llm:
   provider: gemini
@@ -17,7 +17,9 @@ llm:
   # bedrock_region: ap-south-1
 ranking:
   fit_score: 62  # 0-100 score at which a found job counts as a fit (web shows it green)
-  owner_years: 2  # DocNow since 06-2024; jobs asking 4+ years score 40 at most, 6+ are dropped
+  owner_years: 2  # DocNow since 06-2024; jobs asking 4+ years score 40 at most (dropped by max_years_asked)
+  embed_text: title_requirements  # stage 3 re-embed (owner, 30 Nov 2026); re-keys every vector
+  embed_new_per_run: 6000  # one-off: 3 daily runs clear the ~16k backlog, then set 600
 discovery:
   # Stage 4 filters on new jobs, each off until the owner approves it after seeing what it
   # drops (evals/run_discovery_eval.py). Drop reasons: off_target_title, outside_india.
