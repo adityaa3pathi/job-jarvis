@@ -431,8 +431,13 @@ def test_the_planned_embedding_text_skips_the_company_blurb() -> None:
     assert planned.startswith("AI Engineer\nAI Engineer\nRequirements") and "Acme" not in planned
 
 
-def test_score_found_defaults_to_the_stored_vector_text(settings: Settings) -> None:
-    assert settings.ranking.embed_text == "head"  # switching re-keys every vector
+def test_config_runs_the_planned_re_embed(settings: Settings) -> None:
+    # Stage 3 re-embed (owner, 30 Nov 2026). The code default stays "head" for
+    # configs that don't opt in; switching re-keys every vector.
+    from jobagent.config import RankingSettings
+
+    assert RankingSettings().embed_text == "head"
+    assert settings.ranking.embed_text == "title_requirements"
 
 
 def test_judge_sees_skills_from_the_whole_profile() -> None:

@@ -18,6 +18,8 @@ llm:
 ranking:
   fit_score: 62  # 0-100 score at which a found job counts as a fit (web shows it green)
   owner_years: 2  # DocNow since 06-2024; jobs asking 4+ years score 40 at most (dropped by max_years_asked)
+  embed_text: title_requirements  # stage 3 re-embed (owner, 30 Nov 2026); re-keys every vector
+  embed_new_per_run: 6000  # one-off: 3 daily runs clear the ~16k backlog, then set 600
 outreach:
   jobs_per_day: 10
   first_emails_per_day: 20
