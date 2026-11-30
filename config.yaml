@@ -20,6 +20,13 @@ ranking:
   owner_years: 2  # DocNow since 06-2024; jobs asking 4+ years score 40 at most (dropped by max_years_asked)
   embed_text: title_requirements  # stage 3 re-embed (owner, 30 Nov 2026); re-keys every vector
   embed_new_per_run: 6000  # one-off: 3 daily runs clear the ~16k backlog, then set 600
+discovery:
+  # Stage 4 filters (owner switched all three on, 30 Nov 2026; rules v7). Measured with
+  # evals/run_discovery_eval.py. Drop reasons: off_target_title, outside_india.
+  title_filter: true  # keywords + embedding similarity to the target roles
+  title_margin: 0.05
+  region_words: true  # "US Remote"/"EMEA" in the title; Seoul, Taipei, "americas", "eu"
+  social_location: true  # Bluesky/Mastodon/Telegram/Reddit: place read from the post text
 outreach:
   jobs_per_day: 10
   first_emails_per_day: 20
