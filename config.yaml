@@ -5,7 +5,7 @@ min_pause_s: 20
 retention_days: 90
 years_rounding: down
 fit_bar: 4
-max_years_asked: 6
+max_years_asked: 4  # owner, 30 Nov 2026: a minimum of 4+ years is off-target (no upper cap)
 freetext_questions: pause_all
 llm:
   provider: gemini
@@ -16,7 +16,8 @@ llm:
   # bedrock_model: global.amazon.nova-2-lite-v1:0
   # bedrock_region: ap-south-1
 ranking:
-  owner_years: 2  # DocNow since 06-2024; jobs asking 4+ years rank lower, 6+ are dropped
+  fit_score: 62  # 0-100 score at which a found job counts as a fit (web shows it green)
+  owner_years: 2  # DocNow since 06-2024; jobs asking 4+ years score 40 at most (dropped by max_years_asked)
 outreach:
   jobs_per_day: 10
   first_emails_per_day: 20
