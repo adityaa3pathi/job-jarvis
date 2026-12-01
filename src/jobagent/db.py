@@ -685,11 +685,19 @@ class Database:
     def _refresh(self, row: _Job, posting: Posting, seen: str, w: _Writes) -> UpsertResult:
         """A known job seen again: take richer text, re-run stale or new rules, honour closed,
         reopen a job the sweep closed. A status the owner set is never re-judged; a pruned
-        job keeps its blank text and its verdict (U4)."""
+        job keeps its blank text and its verdict (U4), unless `_revives` takes it back."""
         pruned = bool(row["pruned_at"])
+        changes: dict[str, object] = {"seen_date": seen}
+        revived = pruned and self._revives(row, posting)
+        if revived:
+            changes |= {
+                "description": posting.description, "pruned_at": None,
+                "desc_hash": text_hash(posting.description),
+            }  # fmt: skip
+            row["description"] = ""  # its old text is gone; the rules read the fresh text
+            pruned = False
         new_date = posting.posted_date.isoformat() if posting.posted_date else None
         reposted = bool(new_date and new_date != row["posted_date"])
-        changes: dict[str, object] = {"seen_date": seen}
         if reposted:
             changes |= {"posted_date": new_date, "title": posting.title}
         has_text = len(row["description"]) if "description" in row else row["desc_len"]
@@ -711,7 +719,11 @@ class Database:
             changes["status"] = "found"
             events.append(("closed", "found", "seen again"))
         found = changes.get("status", row["status"]) in LISTED
-        if not pruned and row.get("last_note") != OWNER and (stale or (richer and found)):
+        if (
+            not pruned
+            and row.get("last_note") != OWNER
+            and (stale or revived or (richer and found))
+        ):
             verdict, event = self._judge(self._with_text(row | changes))
             changes |= verdict
             events += [event] if event else []
@@ -731,6 +743,16 @@ class Database:
         row.update(changes)
         outcome: Outcome = "updated" if reposted else "duplicate"
         return UpsertResult(row["id"], outcome, row["status"], row["drop_reason"])
+
+    def _revives(self, row: _Job, posting: Posting) -> bool:
+        """A pruned job dropped only for being abroad, seen again with its text while the
+        Foreign list is on: take the text back so the rules can judge it (owner, 1 Dec
+        2026). Other pruned drops keep their blank text and verdict (U4)."""
+        return bool(
+            self.filters and self.filters.foreign_tab and posting.description
+            and row["status"] == "dropped" and row["drop_reason"] == "outside_india"
+            and row.get("last_note") != OWNER
+        )  # fmt: skip
 
     def close_vanished(self, postings: Sequence[Posting], *, clean: bool, after_runs: int) -> int:
         """Close found jobs that a portal's clean reads missed `after_runs` times in a row (R8).

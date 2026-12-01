@@ -8,7 +8,9 @@ from dataclasses import dataclass
 
 from jobagent.models import DropReason, Posting
 
-RULES_VERSION = 8  # bump when a rule change could undrop or drop stored rows
+RULES_VERSION = 9  # bump when a rule change could undrop or drop stored rows
+# v9 (1 Dec 2026): a pruned outside_india job seen again takes its text back and is
+# re-judged; the bump makes the next run read every board in full once to find them.
 # v8 (1 Dec 2026, owner): with `discovery.foreign_tab` on, an English foreign job that
 # passes every other rule is kept as status "foreign" instead of dropped (outside_india).
 # v5 (27 Nov 2026, owner): a WhatsApp contact no longer drops a job.
