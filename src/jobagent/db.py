@@ -772,39 +772,48 @@ class Database:
 
     def recheck(self) -> RecheckSummary:
         """Re-key rows and links with today's normalisers, merge rows that now collide, then
-        re-run the hard rules on found and rule-dropped rows. A second run changes nothing."""
+        re-run the hard rules on found and rule-dropped rows. A second run changes nothing.
+
+        The rules run on every stored job, which takes minutes; Turso drops a transaction
+        left open that long (1 Dec 2026: "stream not found"). So the rows are read and
+        judged outside any transaction, and only the writes share one short transaction."""
         with self.conn:
             merged = self._rekey()
             self._renorm_applications()
-            recheckable = RULE_REASONS - {"closed"}  # no fresh source says it reopened
-            sql = f"SELECT {LAST_NOTE} AS last_note, j.* FROM jobs j ORDER BY id"
-            every = [dict(row) for row in self.conn.execute(sql).fetchall()]
-            rows = [
-                row
-                for row in every
-                if row["last_note"] != OWNER
-                and not row["pruned_at"]  # its rules ran on text it no longer has
-                and (
-                    row["status"] in LISTED
-                    or (row["status"] == "dropped" and row["drop_reason"] in recheckable)
-                )
-            ]
-            updates: list[tuple[object, ...]] = []
-            events: list[tuple[int, str, str, str]] = []
-            for row in rows:
-                changes, event = self._judge(row)
-                if changes:
-                    new = row | changes
-                    updates.append((new["status"], new["drop_reason"], RULES_VERSION, row["id"]))
-                if event:
-                    events.append((row["id"], *event))
+        recheckable = RULE_REASONS - {"closed"}  # no fresh source says it reopened
+        sql = f"SELECT {LAST_NOTE} AS last_note, j.* FROM jobs j ORDER BY id"
+        every = [dict(row) for row in self.conn.execute(sql).fetchall()]
+        rows = [
+            row
+            for row in every
+            if row["last_note"] != OWNER
+            and not row["pruned_at"]  # its rules ran on text it no longer has
+            and (
+                row["status"] in LISTED
+                or (row["status"] == "dropped" and row["drop_reason"] in recheckable)
+            )
+        ]
+        updates: list[tuple[object, ...]] = []
+        events: list[tuple[int, str, str, str]] = []
+        for row in rows:
+            changes, event = self._judge(row)
+            if changes:
+                new = row | changes
+                updates.append((new["status"], new["drop_reason"], RULES_VERSION, row["id"]))
+            if event:
+                events.append((row["id"], *event))
+        derived, hashes = self._backfill(every), self._rehash(every)
+        with self.conn:
             if updates:
                 self.conn.executemany(
                     "UPDATE jobs SET status=?, drop_reason=?, rules_version=? WHERE id=?", updates
                 )
             self._events(events)
-            self._backfill(every)
-            self._rehash(every)
+            if derived:
+                sets = ", ".join(f"{col}=?" for col in DERIVED)
+                self.conn.executemany(f"UPDATE jobs SET {sets} WHERE id=?", derived)
+            if hashes:
+                self.conn.executemany("UPDATE jobs SET desc_hash=? WHERE id=?", hashes)
             bump_version(self.conn)
         return RecheckSummary(
             rechecked=len(rows),
@@ -813,23 +822,17 @@ class Database:
             merged=merged,
         )
 
-    def _backfill(self, rows: list[_Job]) -> None:
-        """Derived filter columns on every row, owner-set ones too, in one write (KTD2).
+    def _backfill(self, rows: list[_Job]) -> list[tuple[object, ...]]:
+        """Derived filter columns to write, owner-set rows too (KTD2), as (values..., id).
         Pruned rows keep theirs: their text is gone, not changed."""
         live = [row for row in rows if not row["pruned_at"]]
         fresh = [derive(row) | {"id": row["id"]} for row in live if _stale_derived(row)]
-        if fresh:
-            sets = ", ".join(f"{col}=?" for col in DERIVED)
-            self.conn.executemany(
-                f"UPDATE jobs SET {sets} WHERE id=?", [tuple(f.values()) for f in fresh]
-            )
+        return [tuple(f.values()) for f in fresh]
 
-    def _rehash(self, rows: list[_Job]) -> None:
-        """A missing or stale `desc_hash`; a pruned row keeps the hash of its old text."""
+    def _rehash(self, rows: list[_Job]) -> list[tuple[str, int]]:
+        """(hash, id) for a missing or stale `desc_hash`; a pruned row keeps its old hash."""
         live = [(text_hash(row["description"]), row) for row in rows if not row["pruned_at"]]
-        fixes = [(digest, row["id"]) for digest, row in live if digest != row["desc_hash"]]
-        if fixes:
-            self.conn.executemany("UPDATE jobs SET desc_hash=? WHERE id=?", fixes)
+        return [(digest, row["id"]) for digest, row in live if digest != row["desc_hash"]]
 
     def _rekey(self) -> int:
         jobs = {row["id"]: dict(row) for row in self.conn.execute("SELECT * FROM jobs").fetchall()}
