@@ -262,12 +262,28 @@ def gmail_auth() -> int:
     return 0
 
 
+def source_alerts_cmd(settings: Settings, streak: int = 3) -> int:
+    """Print, as JSON, the sources with 0 jobs in the last `streak` finished runs (`broken`)
+    and in the newest one (`zero_latest`). Read-only; .github/workflows/discover.yml uses it."""
+    import json
+
+    from jobagent.source_alerts import source_alerts
+
+    st = Store(settings.db_path, schema=False)
+    try:
+        notes = st.done_run_notes(streak)
+    finally:
+        st.close()
+    sys.stdout.write(json.dumps(source_alerts(notes, streak)) + "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="job-agent")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in (
         "status", "stop", "resume", "discover", "recheck", "prune", "hash-password", "digest",
-        "gmail-auth",
+        "gmail-auth", "source-alerts",
     ):  # fmt: skip
         sub.add_parser(name)
     cli_tailor.add_arguments(sub.add_parser("tailor"))
@@ -301,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
         return prune(settings)
     if args.command == "digest":
         return digest(settings)
+    if args.command == "source-alerts":
+        return source_alerts_cmd(settings)
     return kill_switch(settings, args.command)
 
 

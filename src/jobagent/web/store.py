@@ -292,6 +292,13 @@ class Store:
         last = next((v for v in views if v["status"] != "running"), None)
         return {"current": current, "last": last}
 
+    def done_run_notes(self, n: int) -> list[list[str]]:
+        """Notes of the last `n` runs that finished without failing, newest first."""
+        rows = self.conn.execute(
+            "SELECT counts_json FROM runs WHERE status='done' ORDER BY id DESC LIMIT ?", (n,)
+        ).fetchall()
+        return [list(json.loads(r["counts_json"]).get("notes") or []) for r in rows]
+
     # --- AI cache and usage (U5) ---
 
     _llm_ready = False
