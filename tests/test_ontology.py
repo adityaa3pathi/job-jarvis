@@ -60,3 +60,25 @@ def test_everyday_words_are_not_skills() -> None:
     assert mention("REST", "RESTful APIs") == "RESTful"
     assert mention("JavaScript", "a Node.js service") is None
     assert mention("Go", "Hyderabad's go-to platform") is None
+
+
+def test_onet_list_adds_names_and_spellings() -> None:
+    from jobagent.resume.ontology import ONET_TERMS, all_terms, canonical, mention
+
+    assert {"Angular", "React Native", "NestJS", "Redux", "Jira"} <= set(ONET_TERMS)
+    assert "Kafka" not in ONET_TERMS and "Kafka" in all_terms()  # known names only gain spellings
+    assert canonical("Apache Kafka") == "Kafka"
+    assert canonical("Google Angular") == "Angular"
+    assert mention("MongoDB", "uses Mongo DB daily") == "Mongo DB"
+    assert mention("Elasticsearch", "Elastic Search clusters") == "Elastic Search"
+    assert mention("Vue.js", "Vue 3 apps") == "Vue 3"
+
+
+def test_onet_everyday_words_count_only_capitalised() -> None:
+    from jobagent.resume.ontology import mention
+
+    assert mention("Swift", "Swift and Kotlin") == "Swift"
+    assert mention("Swift", "a swift reply") is None
+    assert mention("Hive", "a hive of activity") is None
+    assert mention(".NET", "C# and .NET Core") == ".NET"
+    assert mention(".NET", "ASP.NET pages") is None

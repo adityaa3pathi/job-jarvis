@@ -1,0 +1,189 @@
+# Tech skill names and other spellings, curated by hand (1 Dec 2026) from the "Technology
+# Skills" file of the O*NET 30.1 Database (computer and data-science occupations, SOC 15-12xx
+# and 15-2051), plus the known gaps (Angular, React Native, NestJS, Redux, "Mongo DB",
+# "Elastic Search", "Vue").
+#
+# This file includes information from the O*NET 30.1 Database by the U.S. Department of Labor,
+# Employment and Training Administration (USDOL/ETA), used under the CC BY 4.0 license
+# (https://creativecommons.org/licenses/by/4.0/). O*NET(R) is a trademark of USDOL/ETA. The
+# names were shortened, merged and filtered; USDOL/ETA has not approved, endorsed or tested
+# these modifications.
+#
+# Columns (tab-separated): name, other spellings (|-separated), "cased" when the name is also
+# an everyday word and counts only in this exact case. A name the ontology already knows only
+# gains the spellings. Plain words (Spring, Chef, Pig, Ant, Bootstrap, Rails, Access) and
+# one-letter languages (R, C, J) are left out on purpose.
+Angular	Google Angular|AngularJS|Angular.js
+React Native	ReactNative
+NestJS	Nest.js
+Redux	React Redux|Redux Toolkit
+Svelte	SvelteKit
+jQuery
+Backbone.js	Backbone
+Ext JS	ExtJS
+AJAX
+Ruby	Ruby lang	cased
+Ruby on Rails	RoR
+PHP
+Laravel
+Zend Framework	Zend
+ASP.NET	Microsoft ASP.NET|ASP.NET Core|ASP.NET MVC|ASP.NET Core MVC|Microsoft ASP.NET Core MVC
+.NET	Microsoft .NET Framework|.NET Framework|.NET Core|dotnet	cased
+Visual Basic	Microsoft Visual Basic|VB.NET|Microsoft Visual Basic.NET
+VBA	Microsoft Visual Basic for Applications VBA|Visual Basic for Applications	cased
+VBScript	Microsoft Visual Basic Scripting Edition VBScript
+Objective-C	Objective C
+Swift		cased
+Scala
+Haskell
+Perl
+Groovy	Apache Groovy	cased
+Solidity
+COBOL
+Fortran	FORTRAN
+MATLAB	The MathWorks MATLAB
+Simulink	MathWorks Simulink
+SAS		cased
+Stata	StataCorp Stata
+SPSS	IBM SPSS Statistics
+PowerShell	Microsoft PowerShell
+Shell scripting	Shell script|Shell scripts|UNIX Shell|Unix shell scripting
+KornShell	ksh
+AWK		cased
+Unix	UNIX
+Ubuntu
+Red Hat Enterprise Linux	RHEL
+macOS	Apple macOS
+iOS	Apple iOS	cased
+Android	Google Android
+Windows Server	Microsoft Windows Server
+Solaris	Oracle Solaris
+AIX	IBM AIX	cased
+Kali Linux
+DynamoDB	Amazon DynamoDB
+Amazon EC2	EC2|Amazon Elastic Compute Cloud EC2
+Amazon Redshift	Redshift
+Amazon Kinesis	Kinesis
+AWS CloudFormation	CloudFormation|Amazon Web Services AWS CloudFormation
+SageMaker	Amazon SageMaker|AWS SageMaker|Amazon Web Services AWS SageMaker
+Azure Data Factory	Microsoft Azure Data Factory
+Azure DevOps	Microsoft Azure DevOps Services
+Oracle Cloud	Oracle Cloud Infrastructure
+Cassandra	Apache Cassandra
+HBase	Apache HBase
+Hive	Apache Hive	cased
+Sqoop	Apache Sqoop
+Oozie	Apache Oozie
+Solr	Apache Solr
+Kafka	Apache Kafka
+Spark	Apache Spark
+Hadoop	Apache Hadoop
+PySpark
+Impala	Cloudera Impala	cased
+Maven	Apache Maven	cased
+JMeter	Apache JMeter
+Tomcat	Apache Tomcat
+Struts	Apache Struts	cased
+Subversion	SVN|Apache Subversion SVN
+Bitbucket	Atlassian Bitbucket
+Jira	JIRA|Atlassian JIRA
+Bamboo	Atlassian Bamboo	cased
+Jenkins	Jenkins CI
+Travis CI
+Ansible	Red Hat Ansible Engine
+Puppet		cased
+Vagrant	HashiCorp Vagrant	cased
+OpenShift	Red Hat OpenShift
+VMware	VMware ESX|VMWare ESX Server|VMware vSphere
+Hyper-V	Microsoft Hyper-V Server
+WildFly	Red Hat WildFly
+WebLogic	Oracle WebLogic Server
+WebSphere	IBM WebSphere
+IBM MQ	WebSphere MQ|IBM WebSphere MQ
+JMS	Java Message Service|Oracle Java Message Service JMS	cased
+J2EE	Java EE|Jakarta EE|Oracle Java 2 Platform Enterprise Edition J2EE
+JSP	JavaServer Pages|Oracle JavaServer Pages JSP	cased
+JDBC	Oracle JDBC
+Hibernate	Hibernate ORM
+Spring Framework	Spring MVC
+Enterprise JavaBeans	EJB
+Java	Oracle Java
+JUnit
+TestNG
+Selenium	Selenium WebDriver
+Appium
+Postman
+LoadRunner	HP LoadRunner|Hewlett Packard LoadRunner
+Jupyter	Jupyter Notebook|JupyterLab
+Tableau
+Power BI	Microsoft Power BI|PowerBI
+QlikView	Qlik|Qlik Tech QlikView|Qlik Sense
+MicroStrategy
+Alteryx	Alteryx software
+Informatica	Informatica PowerCenter
+Talend	Talend Open Studio|Talend Data Fabric
+SSIS	SQL Server Integration Services|Microsoft SQL Server Integration Services SSIS
+SSRS	SQL Server Reporting Services|Microsoft SQL Server Reporting Services SSRS
+SSAS	SQL Server Analysis Services
+Crystal Reports	SAP Crystal Reports|SAP BusinessObjects Crystal Reports
+Cognos	IBM Cognos
+DataStage	IBM InfoSphere DataStage
+Pentaho	Pentaho Kettle
+Splunk	Splunk Enterprise
+Nagios
+Zabbix
+Wireshark
+Nmap
+Metasploit
+Burp Suite	Portswigger Burp Suite
+Nessus	Tenable Nessus
+Snort		cased
+QRadar	IBM QRadar SIEM
+tcpdump
+MITRE ATT&CK
+SQL Server	Microsoft SQL Server|MSSQL|MS SQL
+T-SQL	Transact-SQL|Microsoft transact-structural query language T-SQL
+PL/SQL	Oracle PL/SQL
+Oracle Database	Oracle DB
+Db2	IBM DB2|DB2
+Informix	IBM Informix
+Teradata	Teradata Database
+Greenplum	Greenplum Database
+MariaDB
+Couchbase	Couchbase Server
+MarkLogic
+Elasticsearch	Elastic Search|ElasticSearch
+MongoDB	Mongo DB
+Vue.js	Vue|Vue 3|Vue.js 3
+Microservices	Microservices Architecture
+JSON
+XML
+XSLT
+XPath
+SAML
+UML
+Flexbox
+Active Directory	Microsoft Active Directory
+Team Foundation Server	TFS	cased
+Perforce	Perforce Helix
+Power Automate	Microsoft Power Automate
+Visual Studio	Microsoft Visual Studio
+Xcode
+Eclipse	Eclipse IDE	cased
+Unity	Unity3D|Unity Technologies Unity	cased
+Unreal Engine
+LabVIEW	National Instruments LabVIEW
+Verilog
+VxWorks	Wind River VxWorks
+QNX
+RTOS
+WordPress
+Drupal
+Sitecore	Sitecore CMS
+ServiceNow
+SAP		cased
+ABAP	Advanced business application programming ABAP
+ColdFusion	Adobe ColdFusion
+Delphi	Embarcadero Delphi	cased
+LAMP	LAMP stack	cased
+ChatGPT	OpenAI ChatGPT
