@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from jobagent.db import Database
 from jobagent.models import JobFilters, Posting
 from jobagent.rules import RuleFilters, english_only, verdict
@@ -82,3 +84,51 @@ def test_recheck_moves_old_drops_into_the_foreign_list() -> None:
     old.filters = ON
     old.recheck()
     assert old.get_job(r.job_id)["status"] == "foreign"
+
+
+def _pruned_abroad() -> tuple[Database, int]:
+    """A job dropped as outside_india before the Foreign list, then pruned (text blanked)."""
+    db = Database(":memory:")
+    [r] = db.upsert_many([job()])
+    assert (r.status, r.drop_reason) == ("dropped", "outside_india")
+    assert db.prune(days=0, now=datetime.now(UTC) + timedelta(days=1)) == 1
+    assert db.get_job(r.job_id)["description"] == ""
+    return db, r.job_id
+
+
+def test_a_pruned_abroad_job_seen_again_comes_back_as_foreign() -> None:
+    db, job_id = _pruned_abroad()
+    db.filters = ON
+    [r] = db.upsert_many([job()])
+    row = db.get_job(job_id)
+    assert (r.job_id, row["status"], row["drop_reason"]) == (job_id, "foreign", None)
+    assert row["description"] == EN and row["pruned_at"] is None
+
+
+def test_a_pruned_abroad_job_stays_pruned_without_text_or_the_switch() -> None:
+    db, job_id = _pruned_abroad()
+    db.upsert_many([job()])  # Foreign list off
+    db.filters = ON
+    db.upsert_many([job(description="")])  # seen again with no text
+    row = db.get_job(job_id)
+    assert (row["status"], row["description"]) == ("dropped", "")
+    assert row["pruned_at"] is not None
+
+
+def test_a_revived_job_still_meets_the_other_rules() -> None:
+    db, job_id = _pruned_abroad()
+    db.filters = ON
+    db.max_years_asked = 4
+    db.upsert_many([job(description=EN + " You need 8+ years of experience with Python.")])
+    row = db.get_job(job_id)
+    assert (row["status"], row["drop_reason"]) == ("dropped", "too_senior")
+
+
+def test_other_pruned_drops_keep_their_blank_text() -> None:
+    db = Database(":memory:", max_years_asked=4)
+    senior = job(location="Pune", description=EN + " You need 8+ years of experience.")
+    [r] = db.upsert_many([senior])
+    db.prune(days=0, now=datetime.now(UTC) + timedelta(days=1))
+    db.filters = ON
+    db.upsert_many([senior])
+    assert db.get_job(r.job_id)["description"] == ""
