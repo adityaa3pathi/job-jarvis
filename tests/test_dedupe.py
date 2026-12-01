@@ -72,13 +72,20 @@ def test_repost_updates_existing_row(db: Database) -> None:
     assert db.conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 1
 
 
-def test_whatsapp_contact_dropped_with_reason(db: Database) -> None:
+def test_whatsapp_contact_is_kept(db: Database) -> None:
+    # Owner, 27 Nov 2026: applying over WhatsApp is fine (rules v5).
     res = db.upsert_posting(
         posting(description="Interested? WhatsApp your resume to +91 98xxxxxx now.")
     )
-    assert res.status == "dropped"
-    assert res.drop_reason == "whatsapp_contact"
-    assert db.get_job(res.job_id)["drop_reason"] == "whatsapp_contact"
+    assert (res.status, res.drop_reason) == ("found", None)
+
+
+def test_an_old_whatsapp_drop_comes_back_when_seen_again(db: Database) -> None:
+    job = posting(description="Apply on WhatsApp at +91 98765 43210.")
+    saved = db.upsert_posting(job)
+    drop(db, saved.job_id, "whatsapp_contact", 4)
+    again = db.upsert_posting(job)
+    assert (again.status, again.drop_reason) == ("found", None)
 
 
 def test_whatsapp_integration_in_stack_is_not_dropped() -> None:
@@ -97,9 +104,6 @@ def test_whatsapp_integration_in_stack_is_not_dropped() -> None:
         ({"description": "This is a volunteer role for a student club."}, "unpaid"),
         ({"description": "Pay a registration fee to apply"}, "spam"),
         ({"closed": True}, "closed"),
-        ({"description": "Send your CV on WhatsApp 98xxxxxxxx"}, "whatsapp_contact"),
-        ({"description": "Apply on WhatsApp at +91 98765 43210."}, "whatsapp_contact"),
-        ({"description": "Message us: wa.me/919876543210"}, "whatsapp_contact"),
         ({"description": "Pay a registration fee of Rs 500"}, "spam"),
         ({"description": "Earn 2000 per day from home."}, "spam"),
         ({"experience_text": "6–9 years"}, "too_senior"),
@@ -162,6 +166,8 @@ def test_hard_rules(kw: dict[str, object], reason: str) -> None:
         {"location": "Bengaluru, IN"},
         {"location": "Bangalore Urban"},
         {"location": "Chennai, TN"},
+        {"description": "Send your CV on WhatsApp 98xxxxxxxx"},
+        {"description": "Message us: wa.me/919876543210"},
     ],
 )
 def test_hard_rules_keep(kw: dict[str, object]) -> None:
@@ -180,8 +186,74 @@ def test_years_parse() -> None:
     assert parse_years(history) == (1, 2)
 
 
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Three years of experience building APIs", (3, None)),
+        ("at least five years of experience", (5, None)),
+        ("three (3) years experience", (3, None)),
+        ("a decade of experience in payments", (10, None)),
+        ("two to four years of experience", (2, 4)),
+        ("5+ years with Python", (5, None)),
+        ("3+ years working with React", (3, None)),
+        ("minimum 4 years in fintech", (4, None)),
+        ("at least 3 to 5 years in backend development", (3, 5)),
+        ("five-plus years building APIs", (5, None)),
+        ("8-10+ years of TA experience, including at least 5-7 years managing a team", (8, 10)),
+        ("We have served customers for 20 years", None),
+        ("after 5 years with us you get a sabbatical", None),
+        ("10+ years in business", None),
+        ("5+ years of experience in sales roles with 2+ years in a closing role", (5, None)),
+    ],
+)
+def test_years_from_words_and_years_with(text: str, want: tuple[int, int | None] | None) -> None:
+    assert parse_years(text, need_experience=True) == want
+
+
+def test_hard_rules_read_years_the_wide_way() -> None:
+    # Owner, 30 Nov 2026: number words and "N+ years with X" drop a job too.
+    assert check_hard_rules(
+        posting(experience_text="", description="Seven years of experience with Go.")
+    ) == ("too_senior")
+    assert (
+        check_hard_rules(posting(experience_text="", description="Need 6+ years with Python."))
+        == "too_senior"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("3.5-5 years of experience", (3, 5)),
+        ("Experience: 2.5+ years", (2, None)),
+        ("4.5 years experience", (4, None)),
+        ("Version 2.0. Need 5 years experience", (5, None)),
+    ],
+)
+def test_years_with_a_decimal(text: str, want: tuple[int, int | None]) -> None:
+    # "3.5" used to split the sentence at its point and read "5-5 years".
+    assert parse_years(text) == want
+
+
+@pytest.mark.parametrize(
+    ("years", "dropped"),
+    [("3-6 years", False), ("2-6 yrs", False), ("3.5-5 years", False), ("4-6 years", True),
+     ("4+ years", True)],
+)  # fmt: skip
+def test_owner_years_rule_drops_at_four(years: str, dropped: bool) -> None:
+    # Owner's rule: only the minimum counts; 3 or less is fine, 4 or more is off-target.
+    reason = check_hard_rules(posting(experience_text=years), max_years_asked=4)
+    assert (reason == "too_senior") is dropped
+
+
+def test_config_drops_at_four() -> None:
+    from jobagent.config import load_settings
+
+    assert load_settings().max_years_asked == 4
+
+
 def test_rules_version() -> None:
-    assert RULES_VERSION == 4
+    assert RULES_VERSION == 9
 
 
 def test_normalisers() -> None:

@@ -20,7 +20,7 @@ from jobagent.dedupe import (
     normalize_url,
 )
 from jobagent.models import TRACKED, DropReason, JobFilters, JobStatus, Posting
-from jobagent.rules import RULES_VERSION, check_hard_rules, years_asked
+from jobagent.rules import RULES_VERSION, RuleFilters, verdict, years_asked
 from jobagent.sqlconn import chunks, connect, marks
 
 SCHEMA = """
@@ -73,6 +73,7 @@ DERIVED = ("min_years", "max_years", "role", "work_mode", "city")
 DERIVED_FROM = ("title", "location", "experience_text", "description")
 # Drops the hard rules made, so a rule fix may undo them; owner and ranker drops stay.
 RULE_REASONS = frozenset(get_args(DropReason)) - {"no_track"}
+LISTED = ("found", "foreign")  # the lists rules fill; both are ranked
 OWNER = "owner"  # the event note of a status the owner set; rules never undo it
 SWEPT = re.compile(r"gone from \d+ clean runs")
 # A field of a job's latest status event; merge events only repeat the status.
@@ -82,7 +83,7 @@ LAST_EVENT = (
 )
 LAST_NOTE, LAST_AT = LAST_EVENT.format("note"), LAST_EVENT.format("at")
 POSITIVE = frozenset({"applied", "replied", "interview", "offer"})  # marks that label a yes
-RANK_TEXT_CHARS = 1500  # the embedded head of a posting (U14)
+RANK_TEXT_CHARS = 1500  # the embedded head of a posting (U14); skill words use all of it
 JUDGE_TEXT_CHARS = 4000
 PRUNE_AFTER_DAYS = 30  # owner, 15-10-2026: dropped jobs keep their text this long (R4)
 RULES_FLAG = "lists_rules_version"  # the rules the stored list validators were read under
@@ -468,12 +469,16 @@ def _may_need_text(row: Mapping[str, Any], posting: Posting) -> bool:
 
 
 class Database:
-    def __init__(self, path: Path | str, max_years_asked: int = 6, *, schema: bool = True) -> None:
+    def __init__(
+        self, path: Path | str, max_years_asked: int = 6, *, schema: bool = True,
+        filters: RuleFilters | None = None,
+    ) -> None:  # fmt: skip
         self.conn = connect(path)
         if schema:
             self.conn.executescript(SCHEMA)
             migrate(self.conn)
         self.max_years_asked = max_years_asked
+        self.filters = filters  # stage 4 discovery filters; None keeps the rules as they were
 
     def close(self) -> None:
         self.conn.close()
@@ -633,8 +638,7 @@ class Database:
             w.links.append((row["id"], posting.source, posting.url, norm))
             by_url[norm] = row
             return replace(self._refresh(row, posting, seen, w), outcome="merged")
-        reason = check_hard_rules(posting, self.max_years_asked)
-        status = "dropped" if reason else "found"
+        status, reason = verdict(posting, self.max_years_asked, self.filters)
         posted = posting.posted_date.isoformat() if posting.posted_date else None
         row = {
             "key": key, "company": posting.company, "title": posting.title,
@@ -657,13 +661,12 @@ class Database:
 
     def _judge(self, job: _Job) -> tuple[dict[str, object], tuple[str, str, str] | None]:
         """Hard rules on a stored row: the column changes and the status event, if any."""
-        reason = check_hard_rules(
+        status, reason = verdict(
             Posting(source=job["source"], url="", company=job["company"], title=job["title"],
                     location=job["location"], experience_text=job["experience_text"],
                     description=job["description"]),
-            self.max_years_asked,
+            self.max_years_asked, self.filters,
         )  # fmt: skip
-        status = "dropped" if reason else "found"
         changes: dict[str, object] = {}
         if job["rules_version"] != RULES_VERSION:
             changes["rules_version"] = RULES_VERSION
@@ -682,11 +685,19 @@ class Database:
     def _refresh(self, row: _Job, posting: Posting, seen: str, w: _Writes) -> UpsertResult:
         """A known job seen again: take richer text, re-run stale or new rules, honour closed,
         reopen a job the sweep closed. A status the owner set is never re-judged; a pruned
-        job keeps its blank text and its verdict (U4)."""
+        job keeps its blank text and its verdict (U4), unless `_revives` takes it back."""
         pruned = bool(row["pruned_at"])
+        changes: dict[str, object] = {"seen_date": seen}
+        revived = pruned and self._revives(row, posting)
+        if revived:
+            changes |= {
+                "description": posting.description, "pruned_at": None,
+                "desc_hash": text_hash(posting.description),
+            }  # fmt: skip
+            row["description"] = ""  # its old text is gone; the rules read the fresh text
+            pruned = False
         new_date = posting.posted_date.isoformat() if posting.posted_date else None
         reposted = bool(new_date and new_date != row["posted_date"])
-        changes: dict[str, object] = {"seen_date": seen}
         if reposted:
             changes |= {"posted_date": new_date, "title": posting.title}
         has_text = len(row["description"]) if "description" in row else row["desc_len"]
@@ -707,8 +718,12 @@ class Database:
         if row["status"] == "closed" and SWEPT.fullmatch(row.get("last_note") or ""):
             changes["status"] = "found"
             events.append(("closed", "found", "seen again"))
-        found = changes.get("status", row["status"]) == "found"
-        if not pruned and row.get("last_note") != OWNER and (stale or (richer and found)):
+        found = changes.get("status", row["status"]) in LISTED
+        if (
+            not pruned
+            and row.get("last_note") != OWNER
+            and (stale or revived or (richer and found))
+        ):
             verdict, event = self._judge(self._with_text(row | changes))
             changes |= verdict
             events += [event] if event else []
@@ -729,6 +744,16 @@ class Database:
         outcome: Outcome = "updated" if reposted else "duplicate"
         return UpsertResult(row["id"], outcome, row["status"], row["drop_reason"])
 
+    def _revives(self, row: _Job, posting: Posting) -> bool:
+        """A pruned job dropped only for being abroad, seen again with its text while the
+        Foreign list is on: take the text back so the rules can judge it (owner, 1 Dec
+        2026). Other pruned drops keep their blank text and verdict (U4)."""
+        return bool(
+            self.filters and self.filters.foreign_tab and posting.description
+            and row["status"] == "dropped" and row["drop_reason"] == "outside_india"
+            and row.get("last_note") != OWNER
+        )  # fmt: skip
+
     def close_vanished(self, postings: Sequence[Posting], *, clean: bool, after_runs: int) -> int:
         """Close found jobs that a portal's clean reads missed `after_runs` times in a row (R8).
         Upserts reset the count; an errored or empty read proves nothing, so counts for none.
@@ -742,9 +767,9 @@ class Database:
         portals = sorted({source for source, _ in boards})
         rows = [
             row for row in self.conn.execute(
-                "SELECT j.id, j.source, j.company, j.missed_runs, l.norm_url FROM jobs j"
-                " JOIN job_links l ON l.job_id=j.id"
-                f" WHERE j.status='found' AND j.source IN ({','.join('?' * len(portals))})",
+                "SELECT j.id, j.source, j.company, j.status, j.missed_runs, l.norm_url"
+                " FROM jobs j JOIN job_links l ON l.job_id=j.id WHERE j.status IN"
+                f" ('found', 'foreign') AND j.source IN ({','.join('?' * len(portals))})",
                 portals,
             ).fetchall()
             if (row["source"], normalize_company(row["company"])) in boards
@@ -752,6 +777,7 @@ class Database:
         hit = {row["id"] for row in rows if row["norm_url"] in seen}
         missed = {row["id"]: row["missed_runs"] + 1 for row in rows if row["id"] not in hit}
         closing = [job_id for job_id, n in missed.items() if n >= after_runs]
+        was = {row["id"]: row["status"] for row in rows}
         with self.conn:
             if missed:
                 self.conn.executemany(
@@ -762,70 +788,73 @@ class Database:
                     "UPDATE jobs SET status='closed' WHERE id=?", [(i,) for i in closing]
                 )
                 note = f"gone from {after_runs} clean runs"
-                self._events([(i, "found", "closed", note) for i in closing])
+                self._events([(i, was[i], "closed", note) for i in closing])
                 bump_version(self.conn)
         return len(closing)
 
     def recheck(self) -> RecheckSummary:
         """Re-key rows and links with today's normalisers, merge rows that now collide, then
-        re-run the hard rules on found and rule-dropped rows. A second run changes nothing."""
+        re-run the hard rules on found and rule-dropped rows. A second run changes nothing.
+
+        The rules run on every stored job, which takes minutes; Turso drops a transaction
+        left open that long (1 Dec 2026: "stream not found"). So the rows are read and
+        judged outside any transaction, and only the writes share one short transaction."""
         with self.conn:
             merged = self._rekey()
             self._renorm_applications()
-            recheckable = RULE_REASONS - {"closed"}  # no fresh source says it reopened
-            sql = f"SELECT {LAST_NOTE} AS last_note, j.* FROM jobs j ORDER BY id"
-            every = [dict(row) for row in self.conn.execute(sql).fetchall()]
-            rows = [
-                row
-                for row in every
-                if row["last_note"] != OWNER
-                and not row["pruned_at"]  # its rules ran on text it no longer has
-                and (
-                    row["status"] == "found"
-                    or (row["status"] == "dropped" and row["drop_reason"] in recheckable)
-                )
-            ]
-            updates: list[tuple[object, ...]] = []
-            events: list[tuple[int, str, str, str]] = []
-            for row in rows:
-                changes, event = self._judge(row)
-                if changes:
-                    new = row | changes
-                    updates.append((new["status"], new["drop_reason"], RULES_VERSION, row["id"]))
-                if event:
-                    events.append((row["id"], *event))
+        recheckable = RULE_REASONS - {"closed"}  # no fresh source says it reopened
+        sql = f"SELECT {LAST_NOTE} AS last_note, j.* FROM jobs j ORDER BY id"
+        every = [dict(row) for row in self.conn.execute(sql).fetchall()]
+        rows = [
+            row
+            for row in every
+            if row["last_note"] != OWNER
+            and not row["pruned_at"]  # its rules ran on text it no longer has
+            and (
+                row["status"] in LISTED
+                or (row["status"] == "dropped" and row["drop_reason"] in recheckable)
+            )
+        ]
+        updates: list[tuple[object, ...]] = []
+        events: list[tuple[int, str, str, str]] = []
+        for row in rows:
+            changes, event = self._judge(row)
+            if changes:
+                new = row | changes
+                updates.append((new["status"], new["drop_reason"], RULES_VERSION, row["id"]))
+            if event:
+                events.append((row["id"], *event))
+        derived, hashes = self._backfill(every), self._rehash(every)
+        with self.conn:
             if updates:
                 self.conn.executemany(
                     "UPDATE jobs SET status=?, drop_reason=?, rules_version=? WHERE id=?", updates
                 )
             self._events(events)
-            self._backfill(every)
-            self._rehash(every)
+            if derived:
+                sets = ", ".join(f"{col}=?" for col in DERIVED)
+                self.conn.executemany(f"UPDATE jobs SET {sets} WHERE id=?", derived)
+            if hashes:
+                self.conn.executemany("UPDATE jobs SET desc_hash=? WHERE id=?", hashes)
             bump_version(self.conn)
         return RecheckSummary(
             rechecked=len(rows),
-            undropped=sum(e[2] == "found" for e in events),
-            dropped=sum(e[1] == "found" for e in events),
+            undropped=sum(e[2] in LISTED for e in events),
+            dropped=sum(e[1] in LISTED and e[2] == "dropped" for e in events),
             merged=merged,
         )
 
-    def _backfill(self, rows: list[_Job]) -> None:
-        """Derived filter columns on every row, owner-set ones too, in one write (KTD2).
+    def _backfill(self, rows: list[_Job]) -> list[tuple[object, ...]]:
+        """Derived filter columns to write, owner-set rows too (KTD2), as (values..., id).
         Pruned rows keep theirs: their text is gone, not changed."""
         live = [row for row in rows if not row["pruned_at"]]
         fresh = [derive(row) | {"id": row["id"]} for row in live if _stale_derived(row)]
-        if fresh:
-            sets = ", ".join(f"{col}=?" for col in DERIVED)
-            self.conn.executemany(
-                f"UPDATE jobs SET {sets} WHERE id=?", [tuple(f.values()) for f in fresh]
-            )
+        return [tuple(f.values()) for f in fresh]
 
-    def _rehash(self, rows: list[_Job]) -> None:
-        """A missing or stale `desc_hash`; a pruned row keeps the hash of its old text."""
+    def _rehash(self, rows: list[_Job]) -> list[tuple[str, int]]:
+        """(hash, id) for a missing or stale `desc_hash`; a pruned row keeps its old hash."""
         live = [(text_hash(row["description"]), row) for row in rows if not row["pruned_at"]]
-        fixes = [(digest, row["id"]) for digest, row in live if digest != row["desc_hash"]]
-        if fixes:
-            self.conn.executemany("UPDATE jobs SET desc_hash=? WHERE id=?", fixes)
+        return [(digest, row["id"]) for digest, row in live if digest != row["desc_hash"]]
 
     def _rekey(self) -> int:
         jobs = {row["id"]: dict(row) for row in self.conn.execute("SELECT * FROM jobs").fetchall()}
@@ -887,7 +916,7 @@ class Database:
             )
         text = () if keep["pruned_at"] else ("description", "experience_text", "desc_hash")
         fill = {c: dup[c] for c in text if not keep[c] and dup[c]}
-        early = ("found", "dropped")
+        early = ("found", "foreign", "dropped")
         if keep["status"] in early and dup["status"] not in early:  # keep the owner's progress
             fill |= {c: dup[c] for c in ("status", "drop_reason", "track", "score", "rank_reason")}
         if fill:
@@ -1056,13 +1085,15 @@ class Database:
         return [dict(r) for r in rows]
 
     def rank_rows(self) -> list[dict[str, Any]]:
-        """Every found job with the head of its text: all the cheap score reads."""
+        """Every found job: all the cheap score reads. `description` is the full text (skill
+        words are matched on all of it); `head` is its first RANK_TEXT_CHARS, embedded."""
         rows = self.conn.execute(
             "SELECT id, title, company, source, role, work_mode, min_years, desc_hash, score,"
             " rank_reason, judge_score, judge_reason, judge_key, stack_words,"
-            f" substr(description, 1, {RANK_TEXT_CHARS}) AS head FROM jobs WHERE status='found'"
+            " coalesce(description, '') AS description FROM jobs"
+            " WHERE status IN ('found', 'foreign')"
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r) | {"head": r["description"][:RANK_TEXT_CHARS]} for r in rows]
 
     def save_ranks(self, rows: Sequence[tuple[int | None, str, int]]) -> None:
         """(score, reason, id) rows; one version bump for the whole batch."""
@@ -1074,13 +1105,13 @@ class Database:
 
     def judge_candidates(self, limit: int, profile: str) -> list[dict[str, Any]]:
         """Found jobs the AI judge never saw, or saw with other posting text or another
-        profile, best cheap score first."""
+        profile, in the web's "best" order, so it judges the jobs the owner sees first."""
         rows = self.conn.execute(
-            "SELECT id, title, location, desc_hash, score, rank_reason,"
-            f" substr(description, 1, {JUDGE_TEXT_CHARS}) AS head FROM jobs"
-            " WHERE status='found' AND score IS NOT NULL AND (judged_on IS NULL"
-            " OR judge_key IS NOT coalesce(desc_hash, '') || ':' || ?)"
-            " ORDER BY score DESC, id LIMIT ?",
+            "SELECT j.id, j.title, j.location, j.desc_hash, j.score, j.rank_reason,"
+            f" substr(j.description, 1, {JUDGE_TEXT_CHARS}) AS head FROM jobs j"
+            " WHERE j.status='found' AND j.score IS NOT NULL AND (j.judged_on IS NULL"
+            " OR j.judge_key IS NOT coalesce(j.desc_hash, '') || ':' || ?)"
+            f" ORDER BY {ORDERS['best']} LIMIT ?",
             (text_hash(profile), limit),
         ).fetchall()
         return [dict(r) for r in rows]

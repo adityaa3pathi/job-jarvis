@@ -51,6 +51,36 @@ class RankingSettings(BaseModel):
     digest_top_n: int = Field(default=10, ge=1, le=50)
     owner_years: int | None = Field(default=None, ge=0)  # unset: no years term in the ceiling
     embed_new_per_run: int = Field(default=300, ge=0)  # model vectors per run; rest wait a run
+    # A found job "fits" at this 0-100 score (web green, eval recall and precision).
+    # Owner, 27 Nov 2026: 62. On Claude's labels: precision 0.82, recall 0.22, ~1,060 jobs.
+    # Keep web/src/components/jobs/JobRow.tsx FIT_SCORE the same.
+    fit_score: int = Field(default=62, ge=0, le=100)
+    # What the match model embeds per job. "head": title + first 1,500 chars (the stored
+    # vectors). "title_requirements": title twice + 600 chars from the requirements heading.
+    # Changing it re-keys every vector: switch only with the one-off re-embed (stage 3 plan).
+    embed_text: Literal["head", "title_requirements"] = "head"
+
+
+class DiscoverySettings(BaseModel):
+    """Stage 4 filters on new jobs before they are saved. Each drops jobs, so each stays
+    off until the owner approves it after seeing the jobs it would drop
+    (`evals/run_discovery_eval.py`). Turning one on applies to new jobs only; stored jobs
+    change only after a RULES_VERSION bump or `job-agent recheck`."""
+
+    # Keywords plus embedding similarity to the target roles (targeting.py); drop reason
+    # off_target_title.
+    title_filter: bool = False
+    # Embedding step: drop only when an off-target role is closer by more than this.
+    title_margin: float = Field(default=0.05, ge=0.0, le=1.0)
+    # Region words in the title ("US Remote", "EMEA") and more non-India places (Seoul,
+    # Taipei, "americas", "eu") in the location; drop reason outside_india.
+    region_words: bool = False
+    # Bluesky, Mastodon, Telegram and Reddit posts with no "Location:" line: read the place
+    # from the post text; drop reason outside_india.
+    social_location: bool = False
+    # Owner, 1 Dec 2026: keep English jobs outside India as status "foreign" (the web's
+    # Foreign tab) instead of dropping them; non-English ones drop as not_english.
+    foreign_tab: bool = False
 
 
 class OutreachSettings(BaseModel):
@@ -81,6 +111,7 @@ class Settings(BaseModel):
     freetext_questions: Literal["pause_all", "owner_approved_drafts"] = "pause_all"
     llm: LLMSettings = LLMSettings()
     ranking: RankingSettings = RankingSettings()
+    discovery: DiscoverySettings = DiscoverySettings()
     outreach: OutreachSettings = OutreachSettings()
     forms: FormSettings = FormSettings()
     repo_root: Path = REPO_ROOT

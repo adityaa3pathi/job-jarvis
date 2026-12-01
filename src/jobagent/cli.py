@@ -31,6 +31,7 @@ from jobagent.runs import (
     save_portal,
     sweep_context,
 )
+from jobagent.targeting import rule_filters
 from jobagent.web.store import Store
 
 
@@ -44,7 +45,9 @@ def discover(settings: Settings) -> int:
         return 1
     try:
         ensure_data_dir(settings)
-        db, st = Database(settings.db_path, settings.max_years_asked), Store(settings.db_path)
+        filters = rule_filters(settings.discovery, shared_embedder)
+        db = Database(settings.db_path, settings.max_years_asked, filters=filters)
+        st = Store(settings.db_path)
         policy = Policy.load(
             REPO_ROOT / "policy.yaml", settings.stop_file,
             stop_check=kill_switch_check(settings.db_path),
@@ -138,6 +141,8 @@ def report(counts: dict[str, Any], out: TextIO) -> None:
         out.write(f"PORTAL  {name}: read {c['read']}, new {c['new']}, saved {c['saved']}\n")
     if drops := counts["drop_reasons"]:
         out.write("DROPPED  " + ", ".join(f"{k}={v}" for k, v in drops.items()) + "\n")
+    if foreign := counts.get("foreign"):
+        out.write(f"FOREIGN  {foreign} new jobs abroad kept in the Foreign list\n")
     out.write(f"read {counts['read']} postings, {counts['new']} new\n")
 
 
@@ -168,7 +173,8 @@ def recheck(settings: Settings) -> int:
         return 1
     try:
         ensure_data_dir(settings)
-        db = Database(settings.db_path, settings.max_years_asked)
+        filters = rule_filters(settings.discovery, shared_embedder)
+        db = Database(settings.db_path, settings.max_years_asked, filters=filters)
         try:
             s = db.recheck()
         finally:
