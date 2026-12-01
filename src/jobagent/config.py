@@ -78,6 +78,9 @@ class DiscoverySettings(BaseModel):
     # Bluesky, Mastodon, Telegram and Reddit posts with no "Location:" line: read the place
     # from the post text; drop reason outside_india.
     social_location: bool = False
+    # Owner, 1 Dec 2026: keep English jobs outside India as status "foreign" (the web's
+    # Foreign tab) instead of dropping them; non-English ones drop as not_english.
+    foreign_tab: bool = False
 
 
 class OutreachSettings(BaseModel):

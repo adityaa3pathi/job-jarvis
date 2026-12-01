@@ -37,6 +37,7 @@ const fmt = (n: number) => n.toLocaleString("en-IN");
 const WIDE = "(min-width: 1024px)"; // the side pane shows; below it a tapped row opens in place
 const STATUS_LABELS: Record<string, string> = {
   found: "To review",
+  foreign: "Foreign",
   applied: "Applied",
   interview: "Interview",
   rejected: "Rejected",

@@ -253,7 +253,7 @@ def test_config_drops_at_four() -> None:
 
 
 def test_rules_version() -> None:
-    assert RULES_VERSION == 7
+    assert RULES_VERSION == 8
 
 
 def test_normalisers() -> None:

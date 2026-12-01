@@ -224,7 +224,10 @@ def rule_filters(
     """The approved stage 4 filters from config, or None when all are off (rules as before).
     `make_embedder` (index.load_embedder) is called only when a title needs it; when it
     gives no model, such titles are kept."""
-    if not (settings.title_filter or settings.region_words or settings.social_location):
+    if not (
+        settings.title_filter or settings.region_words or settings.social_location
+        or settings.foreign_tab
+    ):  # fmt: skip
         return None
     title = None
     if settings.title_filter:
@@ -236,7 +239,7 @@ def rule_filters(
         title = TitleFilter(embedder if make_embedder else None, settings.title_margin)
     return RuleFilters(
         title=title.off_target if title else None, region_words=settings.region_words,
-        social_location=settings.social_location,
+        social_location=settings.social_location, foreign_tab=settings.foreign_tab,
     )  # fmt: skip
 
 

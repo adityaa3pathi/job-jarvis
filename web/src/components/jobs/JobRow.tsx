@@ -38,7 +38,7 @@ function moves(status: string) {
   return [
     status !== "applied" && { next: "applied", label: "Applied", key: "A", icon: "check" as const },
     status !== "dropped" && { next: "dropped", label: "Skip", key: "S", icon: "x" as const },
-    status !== "found" && { next: "found", label: "Back to list", key: "", icon: "undo" as const },
+    status !== "found" && status !== "foreign" && { next: "found", label: "Back to list", key: "", icon: "undo" as const },
   ].filter((m) => m !== false);
 }
 

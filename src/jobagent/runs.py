@@ -38,6 +38,7 @@ class RunTally:
     notes: list[str] = field(default_factory=list)
     per_target: dict[str, int] = field(default_factory=dict)
     unchanged: list[str] = field(default_factory=list)
+    foreign: int = 0  # new jobs kept in the Foreign list (discovery.foreign_tab)
 
     def add(self, part: DiscoveryResult, saved: Sequence[UpsertResult] | None) -> None:
         name = part.portal or (part.postings[0].source if part.postings else "other")
@@ -47,6 +48,8 @@ class RunTally:
             row["saved"] += 1
             if r.outcome == "new" and r.status == "found":
                 row["new"] += 1
+            elif r.outcome == "new" and r.status == "foreign":
+                self.foreign += 1
             elif r.outcome == "new" and r.drop_reason:
                 self.drop_reasons[r.drop_reason] += 1
         self.unreachable += [f"{u.company}: {u.reason}" for u in part.unreachable]
@@ -81,6 +84,7 @@ class RunTally:
             "drop_reasons": dict(sorted(self.drop_reasons.items())),
             "unreachable": self.unreachable, "skipped": self.skipped, "notes": self.notes,
             "per_target": self.per_target, "unchanged": len(self.unchanged),
+            "foreign": self.foreign,
         }  # fmt: skip
 
 
