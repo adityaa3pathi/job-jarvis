@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 Track = Literal["ai", "full_stack"]
 DropReason = Literal[
     "outside_india",
+    "not_english",  # rules v8, a foreign job not in English (discovery.foreign_tab)
     "too_senior",
     "whatsapp_contact",  # no longer set (rules v5); older rows may still carry it
     "closed",
@@ -20,6 +21,7 @@ DropReason = Literal[
 ]
 JobStatus = Literal[
     "found",
+    "foreign",  # an English job outside India, kept in its own list (discovery.foreign_tab)
     "dropped",
     "ranked",
     "tailored",
@@ -51,7 +53,7 @@ class Posting(BaseModel):
 
 
 ListStatus = Literal[
-    "found", "applied", "replied", "interview", "offer", "rejected", "dropped", "closed"
+    "found", "foreign", "applied", "replied", "interview", "offer", "rejected", "dropped", "closed"
 ]
 RoleGroup = Literal["ai_ml", "full_stack", "backend", "frontend", "mobile", "software", "other"]
 WorkMode = Literal["remote", "hybrid", "onsite", "unknown"]

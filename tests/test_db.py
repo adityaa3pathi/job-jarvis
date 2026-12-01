@@ -134,11 +134,12 @@ def test_batch_matches_one_by_one_outcomes() -> None:
 def test_failed_batch_saves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     db = Database(":memory:")
 
-    def rules(p: Posting, *_: Any) -> None:
+    def rules(p: Posting, *_: Any) -> tuple[str, None]:
         if p.company == "Co2":
             raise ValueError("boom")
+        return "found", None
 
-    monkeypatch.setattr("jobagent.db.check_hard_rules", rules)
+    monkeypatch.setattr("jobagent.db.verdict", rules)
     with pytest.raises(ValueError):
         db.upsert_many([posting(1), posting(2)])
     assert db.list_jobs() == []

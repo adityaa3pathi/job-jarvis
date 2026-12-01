@@ -141,6 +141,8 @@ def report(counts: dict[str, Any], out: TextIO) -> None:
         out.write(f"PORTAL  {name}: read {c['read']}, new {c['new']}, saved {c['saved']}\n")
     if drops := counts["drop_reasons"]:
         out.write("DROPPED  " + ", ".join(f"{k}={v}" for k, v in drops.items()) + "\n")
+    if foreign := counts.get("foreign"):
+        out.write(f"FOREIGN  {foreign} new jobs abroad kept in the Foreign list\n")
     out.write(f"read {counts['read']} postings, {counts['new']} new\n")
 
 

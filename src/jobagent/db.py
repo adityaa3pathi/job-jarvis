@@ -20,7 +20,7 @@ from jobagent.dedupe import (
     normalize_url,
 )
 from jobagent.models import TRACKED, DropReason, JobFilters, JobStatus, Posting
-from jobagent.rules import RULES_VERSION, RuleFilters, check_hard_rules, years_asked
+from jobagent.rules import RULES_VERSION, RuleFilters, verdict, years_asked
 from jobagent.sqlconn import chunks, connect, marks
 
 SCHEMA = """
@@ -73,6 +73,7 @@ DERIVED = ("min_years", "max_years", "role", "work_mode", "city")
 DERIVED_FROM = ("title", "location", "experience_text", "description")
 # Drops the hard rules made, so a rule fix may undo them; owner and ranker drops stay.
 RULE_REASONS = frozenset(get_args(DropReason)) - {"no_track"}
+LISTED = ("found", "foreign")  # the lists rules fill; both are ranked
 OWNER = "owner"  # the event note of a status the owner set; rules never undo it
 SWEPT = re.compile(r"gone from \d+ clean runs")
 # A field of a job's latest status event; merge events only repeat the status.
@@ -637,8 +638,7 @@ class Database:
             w.links.append((row["id"], posting.source, posting.url, norm))
             by_url[norm] = row
             return replace(self._refresh(row, posting, seen, w), outcome="merged")
-        reason = check_hard_rules(posting, self.max_years_asked, self.filters)
-        status = "dropped" if reason else "found"
+        status, reason = verdict(posting, self.max_years_asked, self.filters)
         posted = posting.posted_date.isoformat() if posting.posted_date else None
         row = {
             "key": key, "company": posting.company, "title": posting.title,
@@ -661,13 +661,12 @@ class Database:
 
     def _judge(self, job: _Job) -> tuple[dict[str, object], tuple[str, str, str] | None]:
         """Hard rules on a stored row: the column changes and the status event, if any."""
-        reason = check_hard_rules(
+        status, reason = verdict(
             Posting(source=job["source"], url="", company=job["company"], title=job["title"],
                     location=job["location"], experience_text=job["experience_text"],
                     description=job["description"]),
             self.max_years_asked, self.filters,
         )  # fmt: skip
-        status = "dropped" if reason else "found"
         changes: dict[str, object] = {}
         if job["rules_version"] != RULES_VERSION:
             changes["rules_version"] = RULES_VERSION
@@ -711,7 +710,7 @@ class Database:
         if row["status"] == "closed" and SWEPT.fullmatch(row.get("last_note") or ""):
             changes["status"] = "found"
             events.append(("closed", "found", "seen again"))
-        found = changes.get("status", row["status"]) == "found"
+        found = changes.get("status", row["status"]) in LISTED
         if not pruned and row.get("last_note") != OWNER and (stale or (richer and found)):
             verdict, event = self._judge(self._with_text(row | changes))
             changes |= verdict
@@ -746,9 +745,9 @@ class Database:
         portals = sorted({source for source, _ in boards})
         rows = [
             row for row in self.conn.execute(
-                "SELECT j.id, j.source, j.company, j.missed_runs, l.norm_url FROM jobs j"
-                " JOIN job_links l ON l.job_id=j.id"
-                f" WHERE j.status='found' AND j.source IN ({','.join('?' * len(portals))})",
+                "SELECT j.id, j.source, j.company, j.status, j.missed_runs, l.norm_url"
+                " FROM jobs j JOIN job_links l ON l.job_id=j.id WHERE j.status IN"
+                f" ('found', 'foreign') AND j.source IN ({','.join('?' * len(portals))})",
                 portals,
             ).fetchall()
             if (row["source"], normalize_company(row["company"])) in boards
@@ -756,6 +755,7 @@ class Database:
         hit = {row["id"] for row in rows if row["norm_url"] in seen}
         missed = {row["id"]: row["missed_runs"] + 1 for row in rows if row["id"] not in hit}
         closing = [job_id for job_id, n in missed.items() if n >= after_runs]
+        was = {row["id"]: row["status"] for row in rows}
         with self.conn:
             if missed:
                 self.conn.executemany(
@@ -766,7 +766,7 @@ class Database:
                     "UPDATE jobs SET status='closed' WHERE id=?", [(i,) for i in closing]
                 )
                 note = f"gone from {after_runs} clean runs"
-                self._events([(i, "found", "closed", note) for i in closing])
+                self._events([(i, was[i], "closed", note) for i in closing])
                 bump_version(self.conn)
         return len(closing)
 
@@ -785,7 +785,7 @@ class Database:
                 if row["last_note"] != OWNER
                 and not row["pruned_at"]  # its rules ran on text it no longer has
                 and (
-                    row["status"] == "found"
+                    row["status"] in LISTED
                     or (row["status"] == "dropped" and row["drop_reason"] in recheckable)
                 )
             ]
@@ -808,8 +808,8 @@ class Database:
             bump_version(self.conn)
         return RecheckSummary(
             rechecked=len(rows),
-            undropped=sum(e[2] == "found" for e in events),
-            dropped=sum(e[1] == "found" for e in events),
+            undropped=sum(e[2] in LISTED for e in events),
+            dropped=sum(e[1] in LISTED and e[2] == "dropped" for e in events),
             merged=merged,
         )
 
@@ -891,7 +891,7 @@ class Database:
             )
         text = () if keep["pruned_at"] else ("description", "experience_text", "desc_hash")
         fill = {c: dup[c] for c in text if not keep[c] and dup[c]}
-        early = ("found", "dropped")
+        early = ("found", "foreign", "dropped")
         if keep["status"] in early and dup["status"] not in early:  # keep the owner's progress
             fill |= {c: dup[c] for c in ("status", "drop_reason", "track", "score", "rank_reason")}
         if fill:
@@ -1065,7 +1065,8 @@ class Database:
         rows = self.conn.execute(
             "SELECT id, title, company, source, role, work_mode, min_years, desc_hash, score,"
             " rank_reason, judge_score, judge_reason, judge_key, stack_words,"
-            " coalesce(description, '') AS description FROM jobs WHERE status='found'"
+            " coalesce(description, '') AS description FROM jobs"
+            " WHERE status IN ('found', 'foreign')"
         ).fetchall()
         return [dict(r) | {"head": r["description"][:RANK_TEXT_CHARS]} for r in rows]
 

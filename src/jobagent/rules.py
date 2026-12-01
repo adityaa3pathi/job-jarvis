@@ -8,7 +8,9 @@ from dataclasses import dataclass
 
 from jobagent.models import DropReason, Posting
 
-RULES_VERSION = 7  # bump when a rule change could undrop or drop stored rows
+RULES_VERSION = 8  # bump when a rule change could undrop or drop stored rows
+# v8 (1 Dec 2026, owner): with `discovery.foreign_tab` on, an English foreign job that
+# passes every other rule is kept as status "foreign" instead of dropped (outside_india).
 # v5 (27 Nov 2026, owner): a WhatsApp contact no longer drops a job.
 
 INDIA_MARKERS = (
@@ -263,6 +265,7 @@ class RuleFilters:
     title: Callable[[str], bool] | None = None
     region_words: bool = False
     social_location: bool = False
+    foreign_tab: bool = False  # keep English foreign jobs as status "foreign" (rules v8)
 
 
 def where_of(posting: Posting, filters: RuleFilters | None = None) -> str:
@@ -276,8 +279,13 @@ def where_of(posting: Posting, filters: RuleFilters | None = None) -> str:
 
 
 def check_hard_rules(
-    posting: Posting, max_years_asked: int = 6, filters: RuleFilters | None = None
+    posting: Posting,
+    max_years_asked: int = 6,
+    filters: RuleFilters | None = None,
+    *,
+    location: bool = True,
 ) -> DropReason | None:
+    """The first rule that drops the posting. `location=False` skips the India rule."""
     text = f"{posting.title}\n{posting.description}"
     if posting.closed:
         return "closed"
@@ -285,9 +293,7 @@ def check_hard_rules(
         return "spam"
     if any(re.search(p, text, re.IGNORECASE) for p in UNPAID_PATTERNS):
         return "unpaid"
-    more = bool(filters and filters.region_words)
-    where = where_of(posting, filters)
-    if outside_india(where, more) or (more and region_in_title(posting.title, where)):
+    if location and abroad(posting, filters):
         return "outside_india"
     asked = years_asked(posting, words=HARD_RULES_READ_WORDS)
     if asked and asked[0] >= max_years_asked:
@@ -295,3 +301,160 @@ def check_hard_rules(
     if filters and filters.title and filters.title(posting.title):
         return "off_target_title"
     return None
+
+
+def abroad(posting: Posting, filters: RuleFilters | None = None) -> bool:
+    """Tied to a country other than India and not open to India."""
+    more = bool(filters and filters.region_words)
+    where = where_of(posting, filters)
+    return outside_india(where, more) or (more and region_in_title(posting.title, where))
+
+
+# English-only foreign jobs (owner, 1 Dec 2026). Short function words decide the language;
+# a posting with too few of them (a title, a 300-char snippet) counts as English when it
+# is in Latin script.
+_ENGLISH_WORDS = frozenset(
+    [
+        "the",
+        "and",
+        "to",
+        "of",
+        "with",
+        "you",
+        "we",
+        "for",
+        "our",
+        "your",
+        "are",
+        "is",
+        "will",
+        "in",
+        "on",
+        "as",
+        "an",
+        "be",
+        "this",
+        "that",
+        "or",
+    ]
+)
+_OTHER_WORDS = frozenset(
+    # German, French, Spanish, Portuguese, Dutch, Italian, Polish, Swedish
+    [
+        "und",
+        "der",
+        "die",
+        "das",
+        "mit",
+        "wir",
+        "für",
+        "ist",
+        "sie",
+        "ein",
+        "eine",
+        "nicht",
+        "auf",
+        "bei",
+        "les",
+        "et",
+        "des",
+        "avec",
+        "nous",
+        "vous",
+        "une",
+        "est",
+        "pour",
+        "dans",
+        "sur",
+        "votre",
+        "los",
+        "las",
+        "con",
+        "para",
+        "una",
+        "por",
+        "del",
+        "nuestro",
+        "tu",
+        "su",
+        "como",
+        "uma",
+        "você",
+        "nosso",
+        "não",
+        "são",
+        "het",
+        "een",
+        "van",
+        "met",
+        "wij",
+        "zijn",
+        "voor",
+        "niet",
+        "il",
+        "gli",
+        "della",
+        "sono",
+        "nostro",
+        "jest",
+        "się",
+        "oraz",
+        "dla",
+        "och",
+        "att",
+        "är",
+        "för",
+        "vi",
+        "med",
+        "som",
+    ]
+)
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+_LANGUAGES = (
+    r"german|french|spanish|portuguese|dutch|italian|japanese|korean|mandarin|chinese"
+    r"|cantonese|polish|swedish|danish|norwegian|finnish|czech|hebrew|arabic|turkish"
+    r"|russian|vietnamese|thai|indonesian|bahasa|malay|greek|hungarian|romanian"
+)
+_LEVEL = r"fluent|fluency|native|proficien\w*|business[- ]level|professional[- ]level|c1|c2"
+_NEEDS_LANGUAGE = re.compile(
+    rf"\b(?:{_LEVEL})\b[^.;\n]{{0,60}}?\b(?:{_LANGUAGES})\b"
+    rf"|\b(?:{_LANGUAGES})\b[^.;\n]{{0,40}}?\b(?:{_LEVEL}|required|is a must|mandatory)\b",
+    re.IGNORECASE,
+)
+_OPTIONAL = re.compile(r"plus|nice to have|bonus|advantage|preferred|desirable|helpful", re.I)
+
+
+def english_only(posting: Posting) -> bool:
+    """Written in English and not asking for fluency in another language."""
+    text = f"{posting.title}\n{posting.description}"
+    letters = [c for c in text if c.isalpha()]
+    if letters and sum(c.isascii() for c in letters) / len(letters) < 0.85:
+        return False  # mostly another script: Korean, Japanese, Chinese, Arabic, ...
+    words = [w.lower() for w in _WORD.findall(text)]
+    en = sum(w in _ENGLISH_WORDS for w in words)
+    other = sum(w in _OTHER_WORDS for w in words)
+    if en + other >= 8 and other > en:
+        return False
+    for m in _NEEDS_LANGUAGE.finditer(text):
+        start = max(text.rfind(".", 0, m.start()), text.rfind("\n", 0, m.start())) + 1
+        end = min((i for i in (text.find(".", m.end()), text.find("\n", m.end())) if i >= 0),
+                  default=len(text))  # fmt: skip
+        if not _OPTIONAL.search(text[start:end]):
+            return False
+    return True
+
+
+def verdict(
+    posting: Posting, max_years_asked: int = 6, filters: RuleFilters | None = None
+) -> tuple[str, DropReason | None]:
+    """(status, drop reason) for a new or re-judged job. With `foreign_tab` on, an English
+    foreign job that passes every other rule is "foreign"; a non-English one is dropped."""
+    reason = check_hard_rules(posting, max_years_asked, filters)
+    if reason != "outside_india" or not (filters and filters.foreign_tab):
+        return ("dropped" if reason else "found"), reason
+    other = check_hard_rules(posting, max_years_asked, filters, location=False)
+    if other:
+        return "dropped", other
+    if not english_only(posting):
+        return "dropped", "not_english"
+    return "foreign", None

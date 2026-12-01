@@ -1,6 +1,6 @@
 /** Jobs page filter state. It lives in the page URL, so every value is a plain string. */
 
-export const STATUSES = ["found", "applied", "interview", "rejected", "dropped", "closed"];
+export const STATUSES = ["found", "foreign", "applied", "interview", "rejected", "dropped", "closed"];
 
 export const SOURCE_LABELS: Record<string, string> = {
   linkedin: "LinkedIn",
