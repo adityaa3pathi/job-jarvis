@@ -165,3 +165,65 @@ def test_query_results_can_be_looped_like_sqlite(tmp_path: Path) -> None:
     net.add(name="Neha Rao", company="Acme", position="Engineer", url="")
     assert net.matches()  # the Outreach page crashed here on Turso (13-11-2026)
     db.close()
+
+
+class _DropsOnce:
+    """A libsql connection whose stream Turso dropped: the next statement fails once."""
+
+    def __init__(self, conn: Any, error: str) -> None:
+        self._conn, self.error, self.closed = conn, error, False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def execute(self, sql: str, params: Any = ()) -> Any:
+        if self.error:
+            error, self.error = self.error, ""
+            raise ValueError(f"Hrana: `api error: `status=404 Not Found, body={error}``")
+        return self._conn.execute(sql, params)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+STREAM_GONE = '{"error":"stream not found: a8ea20b6:4d1eacb"}'
+
+
+def _linked(path: Path, first_error: str) -> tuple[LibsqlConnection, list[_DropsOnce]]:
+    opened: list[_DropsOnce] = []
+
+    def reopen() -> Any:
+        opened.append(_DropsOnce(libsql.connect(str(path)), ""))
+        return opened[-1]
+
+    first = _DropsOnce(libsql.connect(str(path)), first_error)
+    opened.append(first)
+    return LibsqlConnection(first, reopen), opened
+
+
+def test_idle_connection_turso_dropped_reconnects_and_retries(tmp_path: Path) -> None:
+    # 2 Dec 2026: the web pool's handles sat idle 26 h, and every page 500'd once per handle.
+    conn, opened = _linked(tmp_path / "t.db", STREAM_GONE)
+    assert conn.execute("SELECT 1").fetchone()[0] == 1
+    assert len(opened) == 2 and opened[0].closed
+
+
+def test_lost_link_mid_transaction_reconnects_but_is_not_retried(tmp_path: Path) -> None:
+    path = tmp_path / "t.db"
+    setup = libsql.connect(str(path))
+    setup.execute("CREATE TABLE t (x INTEGER)")
+    setup.commit()
+    conn, opened = _linked(path, "")
+    with pytest.raises(ValueError, match="stream not found"), conn:
+        conn.execute("INSERT INTO t VALUES (1)")
+        opened[0].error = STREAM_GONE
+        conn.execute("INSERT INTO t VALUES (2)")  # the server already lost row 1
+    assert len(opened) == 2  # reconnected for the handle's next user
+    assert conn.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 0
+
+
+def test_sql_errors_are_not_retried(tmp_path: Path) -> None:
+    conn, opened = _linked(tmp_path / "t.db", "")
+    with pytest.raises(ValueError):
+        conn.execute("SELECT * FROM no_such_table")
+    assert len(opened) == 1

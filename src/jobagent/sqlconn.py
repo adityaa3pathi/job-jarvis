@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
 import re
 import sqlite3
@@ -12,6 +14,18 @@ from typing import Any, cast
 
 MAX_MARKS = 32766  # SQLite's limit on `?` marks in one statement
 CHUNK_ROWS = 200  # one Turso round trip each; 200 rows took 156 ms live (15-10-2026)
+# Turso ends a connection's stream after it sits idle, or cuts one mid-reply. libsql then
+# raises ValueError("Hrana: ...") with one of these, and the connection stays dead.
+# Seen live: "stream not found" (2 Dec 2026, web pool idle 26 h; recheck 1 Dec) and
+# "connection closed before message completed" (1 Dec 2026, a daily run's ranking).
+LOST_LINK = ("stream not found", "stream expired", "connection closed", "error sending request")
+log = logging.getLogger(__name__)
+
+
+def lost_link(exc: BaseException) -> bool:
+    """True when `exc` says the Turso connection is gone, not that the SQL was wrong."""
+    text = str(exc)
+    return isinstance(exc, ValueError) and "Hrana" in text and any(m in text for m in LOST_LINK)
 
 
 class Row(Mapping[str, Any]):
@@ -153,11 +167,36 @@ def _plan_update(
 class LibsqlConnection:
     """The slice of sqlite3.Connection this project uses, over a libsql connection."""
 
-    def __init__(self, conn: Any) -> None:
-        self._conn = conn
+    def __init__(self, conn: Any, reopen: Callable[[], Any] | None = None) -> None:
+        self._conn, self._reopen = conn, reopen
+
+    def _fresh(self) -> None:
+        """Swap the dead connection for a new one; whatever it held open is gone already."""
+        assert self._reopen is not None
+        with contextlib.suppress(Exception):  # closing a dead link may fail too
+            self._conn.close()
+        self._conn = self._reopen()
+
+    def _run(self, sql: str, params: tuple[Any, ...]) -> Any:
+        """One statement. When Turso dropped the connection, reconnect; then try again only
+        if no transaction was open, since the server already threw away its earlier writes
+        and a retry would commit the rest without them. Before this statement nothing was
+        pending, so the failed one did nothing and running it again is safe."""
+        pending = bool(self._conn.in_transaction)
+        try:
+            return self._conn.execute(sql, params)
+        except Exception as exc:
+            if self._reopen is None or not lost_link(exc):
+                raise
+            self._fresh()
+            if pending:
+                log.warning("turso connection lost mid-transaction; reconnected, not retried")
+                raise
+            log.warning("turso connection lost; reconnected and retrying")
+            return self._conn.execute(sql, params)
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> _Cursor:
-        return _Cursor(self._conn.execute(sql, tuple(params)))
+        return _Cursor(self._run(sql, tuple(params)))
 
     def executemany(self, sql: str, rows: Iterable[Sequence[Any]]) -> _Batched:
         """libsql sends each row as its own round trip (15 s for 200 rows on Turso), so known
@@ -165,19 +204,26 @@ class LibsqlConnection:
         batch = [tuple(r) for r in rows]
         plan = _plan(sql, batch) if batch else None
         if plan is None:
-            return _Batched(sum(max(self._conn.execute(sql, r).rowcount, 0) for r in batch))
+            return _Batched(sum(max(self._run(sql, r).rowcount, 0) for r in batch))
         build, width = plan
         done = 0
         for chunk in chunks(batch, width):
             flat = tuple(v for r in chunk for v in r)
-            done += max(self._conn.execute(build(len(chunk)), flat).rowcount, 0)
+            done += max(self._run(build(len(chunk)), flat).rowcount, 0)
         return _Batched(done)
 
     def executescript(self, script: str) -> None:
         self._conn.executescript(script)
 
     def commit(self) -> None:
-        self._conn.commit()
+        """A commit cut off by Turso may or may not have landed, so it is never retried;
+        the handle still gets a live connection for its next user."""
+        try:
+            self._conn.commit()
+        except Exception as exc:
+            if self._reopen is not None and lost_link(exc):
+                self._fresh()
+            raise
 
     def close(self) -> None:
         self._conn.close()
@@ -189,9 +235,14 @@ class LibsqlConnection:
         self, kind: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
         if kind is None:
-            self._conn.commit()
-        else:
+            self.commit()
+            return
+        try:
             self._conn.rollback()
+        except Exception as exc:  # a dead link has nothing left to roll back
+            if self._reopen is None or not lost_link(exc):
+                raise
+            self._fresh()
 
 
 def connect(path: Path | str) -> sqlite3.Connection:
@@ -201,8 +252,12 @@ def connect(path: Path | str) -> sqlite3.Connection:
         import libsql
 
         token = os.environ.get("TURSO_AUTH_TOKEN", "")
+
         # Typed as sqlite3 so callers stay checked; the wrapper covers every call they make.
-        return cast(sqlite3.Connection, LibsqlConnection(libsql.connect(url, auth_token=token)))
+        def reopen() -> Any:
+            return libsql.connect(url, auth_token=token)
+
+        return cast(sqlite3.Connection, LibsqlConnection(reopen(), reopen))
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
