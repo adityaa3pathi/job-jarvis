@@ -647,6 +647,49 @@ def test_extension_saves_a_linkedin_job_and_a_person(flow: Any) -> None:
     assert jid in [j["id"] for j in view["jobs"]]
 
 
+def test_extension_collects_hiring_posts_from_the_linkedin_feed(flow: Any) -> None:
+    c, gmail, _ = flow
+    h = ext_client(c)
+    hiring = ("We're hiring!\nAI Engineer (LangGraph, FastAPI)\nLocation: Pune\n"
+              "DM me or mail careers@orbit.example")  # fmt: skip
+    urn = "urn:li:activity:727000000000000000"
+    posts = [
+        {"urn": f"{urn}1", "text": hiring, "author": "Kavya Iyer",
+         "author_url": "https://www.linkedin.com/in/kavya-iyer/", "age": "1d"},
+        {"urn": f"{urn}1", "text": hiring},  # the same post twice
+        {"urn": f"{urn}2", "text": "Open to work! Python dev #opentowork"},
+        {"urn": f"{urn}3", "text": "Hiring devs, registration fee ₹500"},
+        {"urn": f"{urn}4", "text": "Our team won a hackathon today"},
+        {"urn": "not-a-post", "text": hiring},
+    ]  # fmt: skip
+    assert c.post("/api/ext/posts", json={"posts": posts}).status_code == 401  # needs the token
+    got = c.post("/api/ext/posts", headers=h, json={"posts": posts}).json()
+    assert got["read"] == 6
+    assert got["skipped"] == {"for_hire": 1, "no_link": 1, "not_hiring": 1, "repeated": 1,
+                              "scam_pattern": 1}  # fmt: skip
+    [saved] = got["saved"]
+    assert (saved["title"], saved["company"]) == (
+        "AI Engineer (LangGraph, FastAPI)",
+        "LinkedIn: Kavya Iyer",
+    )
+    assert (saved["status"], saved["new"], saved["emails"]) == ("found", True, 1)
+    job = c.get(f"/api/jobs/{saved['job_id']}/outreach").json()["job"]
+    assert job["urls"] == [
+        "https://www.linkedin.com/feed/update/urn:li:activity:7270000000000000001/"
+    ]
+    # Collected again on a later click: matched, not doubled.
+    again = c.post("/api/ext/posts", headers=h, json={"posts": posts[:1]}).json()
+    assert [(j["job_id"], j["new"]) for j in again["saved"]] == [(saved["job_id"], False)]
+    # The poster's profile offers the job when saving them as a contact.
+    view = c.get("/api/ext/profile", params={"url": "https://www.linkedin.com/in/kavya-iyer/"},
+                 headers=h).json()  # fmt: skip
+    assert saved["job_id"] in [j["id"] for j in view["jobs"]]
+    assert gmail.sent == []  # collecting never sends anything
+    too_many = {"posts": [{"urn": f"urn:li:activity:72700000000000{i:05d}", "text": hiring}
+                          for i in range(61)]}  # fmt: skip
+    assert c.post("/api/ext/posts", headers=h, json=too_many).status_code == 422
+
+
 def test_extension_records_sends_the_owner_made_on_linkedin(flow: Any) -> None:
     c, gmail, jid = flow
     h = ext_client(c)

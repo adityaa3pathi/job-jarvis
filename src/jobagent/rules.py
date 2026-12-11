@@ -241,7 +241,7 @@ def region_in_title(title: str, location: str = "") -> bool:
     return named and not _has_marker(both, INDIA_MARKERS) and not _open_to_india(both)
 
 
-SOCIAL_SOURCES = frozenset(("telegram", "bluesky", "mastodon", "reddit"))
+SOCIAL_SOURCES = frozenset(("telegram", "bluesky", "mastodon", "reddit", "linkedin_post"))
 
 
 def location_from_text(text: str) -> str:

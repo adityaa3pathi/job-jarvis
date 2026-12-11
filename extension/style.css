@@ -11,3 +11,5 @@ button.ghost { background: #fff; color: #2a5fd6; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 select, input { font: inherit; padding: 5px; border: 1px solid #c9cfd8; border-radius: 6px; width: 100%; box-sizing: border-box; }
 label { display: flex; flex-direction: column; gap: 3px; }
+ul.saved { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+ul.saved:empty { display: none; }

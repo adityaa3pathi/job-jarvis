@@ -94,3 +94,83 @@ async function jjFillMessage(text, outreachId) {
   });
   return "Message filled in. Check it, then press Send in LinkedIn.";
 }
+
+// --- Collect hiring posts: reads the feed posts already loaded on the page, on the owner's click.
+// It never scrolls, expands, opens comments or messages, or presses anything on LinkedIn.
+// `var`, not `const`: the popup injects this file again for each click.
+var JJ_POST_URN = /urn:li:(?:activity|share|ugcPost):\d{6,25}/;
+var JJ_MAX_POSTS = 60; // the server's limit for one click
+globalThis.jjSentPosts = globalThis.jjSentPosts || new Set(); // urns already collected on this page
+
+function jjPostUrn(node) {
+  for (const value of [node.getAttribute("data-urn"), node.getAttribute("data-id")]) {
+    const found = (value || "").match(JJ_POST_URN);
+    if (found) return found[0];
+  }
+  const link = node.querySelector("a[href*='/feed/update/urn:li:']");
+  const found = (link?.getAttribute("href") || "").match(JJ_POST_URN);
+  return found ? found[0] : "";
+}
+
+function jjPostNodes(root = document) {
+  const nodes = [...root.querySelectorAll("[data-urn*='urn:li:activity:'], [data-urn*='urn:li:ugcPost:'], [data-urn*='urn:li:share:'], [data-id*='urn:li:activity:']")];
+  // A wrapper can carry the post's urn and a repost holds the original's: keep the outermost.
+  return nodes.filter((n) => !nodes.some((other) => other !== n && other.contains(n)));
+}
+
+var JJ_POST_TEXT = ".update-components-text, .feed-shared-update-v2__description, .feed-shared-text";
+var JJ_COMMENTS = "[class*='comments-'], .social-details-social-activity";
+
+function jjPostText(post) {
+  const inComments = (el) => {
+    const box = el.closest(JJ_COMMENTS);
+    return !!box && post.contains(box);
+  };
+  const all = [...post.querySelectorAll(JJ_POST_TEXT)].filter((el) => !inComments(el));
+  const blocks = all.filter((el) => !all.some((other) => other !== el && other.contains(el)));
+  const texts = [];
+  for (const el of blocks) {
+    const text = (el.innerText || el.textContent || "")
+      .replace(/\bhashtag#/g, "#")
+      .replace(/…\s*(?:see )?more\s*$/i, "")
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    if (text && !texts.includes(text)) texts.push(text);
+  }
+  return texts.join("\n\n").slice(0, 20000);
+}
+
+function jjPostAuthor(post) {
+  const actor = post.querySelector(".update-components-actor, .feed-shared-actor") || post;
+  const nameEl = actor.querySelector(".update-components-actor__title span[aria-hidden='true'], .update-components-actor__name span[aria-hidden='true'], .feed-shared-actor__name span[aria-hidden='true']")
+    || actor.querySelector(".update-components-actor__title, .update-components-actor__name, .feed-shared-actor__name");
+  const link = [...actor.querySelectorAll("a[href*='/in/']")].map((a) => a.getAttribute("href") || "").find(Boolean) || "";
+  const ageEl = actor.querySelector(".update-components-actor__sub-description span[aria-hidden='true'], .update-components-actor__sub-description, .feed-shared-actor__sub-description");
+  return {
+    author: jjText(nameEl).slice(0, 200),
+    author_url: link.startsWith("http") ? link.split("?")[0].slice(0, 300) : link ? `https://www.linkedin.com${link.split("?")[0]}`.slice(0, 300) : "",
+    age: jjText(ageEl).split("•")[0].trim().slice(0, 60),
+  };
+}
+
+function jjReadFeedPosts() {
+  const posts = [];
+  let found = 0;
+  for (const node of jjPostNodes()) {
+    const urn = jjPostUrn(node);
+    if (!urn) continue;
+    found += 1;
+    if (globalThis.jjSentPosts.has(urn) || posts.some((p) => p.urn === urn)) continue;
+    const text = jjPostText(node);
+    if (!text) continue; // a photo or video with no words
+    posts.push({ urn, text, ...jjPostAuthor(node) });
+    if (posts.length >= JJ_MAX_POSTS) break;
+  }
+  return { found, posts };
+}
+
+function jjMarkPostsSent(urns) {
+  for (const urn of urns) globalThis.jjSentPosts.add(urn);
+  return globalThis.jjSentPosts.size;
+}
