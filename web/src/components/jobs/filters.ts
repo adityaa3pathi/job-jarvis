@@ -4,6 +4,7 @@ export const STATUSES = ["found", "foreign", "applied", "interview", "rejected",
 
 export const SOURCE_LABELS: Record<string, string> = {
   linkedin: "LinkedIn",
+  linkedin_post: "LinkedIn posts",
   telegram: "Telegram",
   bluesky: "Bluesky",
   mastodon: "Mastodon",

@@ -8,6 +8,7 @@ import json
 import re
 import secrets
 import threading
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,7 @@ from pydantic import BaseModel, Field
 from jobagent.config import Settings
 from jobagent.db import Database
 from jobagent.discovery.base import Fetcher
+from jobagent.discovery.linkedin_feed import feed_posting
 from jobagent.llm import LLM, short_cause
 from jobagent.models import Posting
 from jobagent.outreach.draft import (
@@ -107,6 +109,21 @@ class ExtJobIn(BaseModel):
     company: str = Field(min_length=1, max_length=200)
     location: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=50_000)
+
+
+MAX_FEED_POSTS = 60  # one click's worth: what a person scrolls past, not a crawl
+
+
+class ExtPostIn(BaseModel):
+    urn: str = Field(min_length=1, max_length=120)
+    text: str = Field(default="", max_length=20_000)
+    author: str = Field(default="", max_length=200)
+    author_url: str = Field(default="", max_length=300)
+    age: str = Field(default="", max_length=60)
+
+
+class ExtPostsIn(BaseModel):
+    posts: list[ExtPostIn] = Field(min_length=1, max_length=MAX_FEED_POSTS)
 
 
 class ExtContactIn(BaseModel):
@@ -399,7 +416,7 @@ def add_outreach_routes(
                     linkedin_slug(c["linkedin_url"]) == slug]  # fmt: skip
         jobs = db.conn.execute(
             "SELECT id, title, company FROM jobs WHERE status IN ('applied', 'interview')"
-            " OR id IN (SELECT job_id FROM outreach) OR source='linkedin'"
+            " OR id IN (SELECT job_id FROM outreach) OR source IN ('linkedin', 'linkedin_post')"
             " ORDER BY id DESC LIMIT 30"
         ).fetchall()
         return {"slug": slug, "threads": threads, "contacts": contacts,
@@ -419,6 +436,31 @@ def add_outreach_routes(
             location=body.location.strip(), description=body.description.strip(),
         )  # fmt: skip
         return {"job_id": db.upsert_posting(posting).job_id}
+
+    @app.post("/api/ext/posts", dependencies=[Ext])
+    def ext_posts(body: ExtPostsIn, db: DB) -> dict[str, Any]:
+        """LinkedIn feed posts the owner had on screen when they clicked Collect. Hiring posts
+        are saved as jobs through the social post rules; the rest are counted, not kept."""
+        skipped: Counter[str] = Counter()
+        kept: list[tuple[Posting, int]] = []
+        seen: set[str] = set()
+        for post in body.posts:
+            got = feed_posting(urn=post.urn, text=post.text, author=post.author,
+                               author_url=post.author_url, age=post.age)  # fmt: skip
+            if got.posting is None:
+                skipped[got.reason] += 1
+            elif got.posting.url in seen:
+                skipped["repeated"] += 1
+            else:
+                seen.add(got.posting.url)
+                kept.append((got.posting, got.emails))
+        results = db.upsert_many([p for p, _ in kept]) if kept else []
+        saved = [
+            {"job_id": r.job_id, "title": p.title, "company": p.company, "status": r.status,
+             "drop_reason": r.drop_reason, "new": r.outcome == "new", "emails": emails}
+            for (p, emails), r in zip(kept, results, strict=True)
+        ]  # fmt: skip
+        return {"read": len(body.posts), "saved": saved, "skipped": dict(sorted(skipped.items()))}
 
     @app.post("/api/ext/contact", dependencies=[Ext])
     def ext_contact(body: ExtContactIn, db: DB) -> dict[str, int]:

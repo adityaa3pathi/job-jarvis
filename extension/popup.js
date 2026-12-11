@@ -1,5 +1,6 @@
-// Starts the form helper on any page, shows what job-jarvis has for a LinkedIn page, and fills
-// LinkedIn's own boxes when asked. The owner always presses LinkedIn's Send; the page script then records it.
+// Starts the form helper on any page, shows what job-jarvis has for a LinkedIn page, collects
+// hiring posts from the LinkedIn feed on a click, and fills LinkedIn's own boxes when asked.
+// The owner always presses LinkedIn's Send; the page script then records it.
 const out = document.getElementById("out");
 document.getElementById("options").onclick = () => chrome.runtime.openOptionsPage();
 
@@ -129,6 +130,64 @@ async function jobCard(tab) {
   return el("div", { className: "card" }, el("strong", { textContent: "LinkedIn job" }), btn, status);
 }
 
+const SKIP_WORDS = {
+  not_hiring: "not hiring posts",
+  not_tech: "not tech roles",
+  for_hire: "people looking for work",
+  scam_pattern: "looked like scams",
+  too_old: "older than 3 weeks",
+  no_link: "had no post link",
+  repeated: "repeats",
+};
+
+function skippedLine(skipped) {
+  const parts = Object.entries(skipped || {}).map(([why, n]) => `${n} ${SKIP_WORDS[why] || why.replace(/_/g, " ")}`);
+  const total = Object.values(skipped || {}).reduce((sum, n) => sum + n, 0);
+  return total ? `Skipped ${total}: ${parts.join(", ")}.` : "";
+}
+
+async function savedRow(job) {
+  const notes = [job.new ? "new" : "already saved"];
+  if (job.emails) notes.push(job.emails === 1 ? "email in post" : `${job.emails} emails in post`);
+  if (job.status === "dropped") notes.push(`your rules dropped it: ${(job.drop_reason || "").replace(/_/g, " ")}`);
+  return el("li", {}, await appLink(`/outreach/${job.job_id}`, `${job.title} · ${job.company}`), ` (${notes.join(", ")})`);
+}
+
+function postsCard(tab) {
+  const status = el("div", { className: "muted", textContent: "Reads the posts you've scrolled past on this page and saves the hiring ones. Scroll for more, then click again." });
+  const list = el("ul", { className: "saved" });
+  const btn = el("button", { textContent: "Collect hiring posts on this page" });
+  btn.onclick = async () => {
+    btn.disabled = true;
+    status.className = "muted";
+    status.textContent = "Reading posts…";
+    try {
+      const { found, posts } = (await inTab(tab.id, "jjReadFeedPosts")) || { found: 0, posts: [] };
+      if (!posts.length) {
+        status.textContent = found
+          ? "No new posts with text since your last click. Scroll further, then click again."
+          : "No posts found on this page. Open your LinkedIn feed or a post search and scroll a little first.";
+        return;
+      }
+      const res = await call("/ext/posts", { method: "POST", body: JSON.stringify({ posts }) });
+      await inTab(tab.id, "jjMarkPostsSent", [posts.map((p) => p.urn)]);
+      const fresh = res.saved.filter((j) => j.new).length;
+      const head = res.saved.length
+        ? `Read ${res.read} posts. Saved ${res.saved.length} hiring ${res.saved.length === 1 ? "post" : "posts"} (${fresh} new).`
+        : `Read ${res.read} posts. None were tech hiring posts.`;
+      status.replaceChildren([head, skippedLine(res.skipped)].filter(Boolean).join(" "));
+      list.replaceChildren(...(await Promise.all(res.saved.map(savedRow))));
+      if (res.saved.length) status.append(" ", await appLink("/?source=linkedin_post", "See them in job-jarvis"));
+    } catch (e) {
+      status.textContent = e.message;
+      status.className = "error";
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  return el("div", { className: "card" }, el("strong", { textContent: "LinkedIn hiring posts" }), btn, status, list);
+}
+
 function formCard(tab) {
   const status = el("div", { className: "muted", textContent: "Reads the questions on this page and shows an answer under each one." });
   const btn = el("button", { textContent: "Help with this page's form" });
@@ -154,7 +213,9 @@ async function render() {
   const warn = lastError ? el("div", { className: "error", textContent: lastError }) : null;
   const form = /^https?:/.test(url) ? formCard(tab) : null;
   try {
-    if (/linkedin\.com\/in\//.test(url)) {
+    if (/linkedin\.com\/(feed\/|search\/results\/content\/|posts\/|in\/[^/]+\/recent-activity\/)/.test(url)) {
+      show(...[warn, postsCard(tab), form].filter(Boolean));
+    } else if (/linkedin\.com\/in\//.test(url)) {
       const data = await call(`/ext/profile?url=${encodeURIComponent(url)}`);
       const cards = await Promise.all(data.threads.map((t) => threadCard(tab, t)));
       if (!cards.length && data.contacts.length) {
